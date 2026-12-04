@@ -1,0 +1,118 @@
+km_stand_setzen:
+  fields:
+    eintrag:
+      required: false
+      selector:
+        config_entry:
+          integration: pebs_leasingrechner
+    km:
+      required: true
+      example: 78381
+      selector:
+        number:
+          min: 0
+          max: 5000000
+          step: 1
+          mode: box
+          unit_of_measurement: km
+
+neu_berechnen:
+  fields:
+    eintrag:
+      required: false
+      selector:
+        config_entry:
+          integration: pebs_leasingrechner
+
+angebot_pruefen:
+  fields:
+    eintrag:
+      required: false
+      selector:
+        config_entry:
+          integration: pebs_leasingrechner
+    titel:
+      required: false
+      example: "Angebot Arval Januar"
+      selector:
+        text:
+    datum:
+      required: true
+      example: "2027-01-01"
+      selector:
+        date:
+    rate:
+      required: false
+      example: 399.0
+      selector:
+        number:
+          min: 0
+          max: 100000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+    km_jahr:
+      required: false
+      example: 40000
+      selector:
+        number:
+          min: 0
+          max: 500000
+          step: 1
+          mode: box
+          unit_of_measurement: km
+    km_rueckwirkend:
+      required: false
+      default: false
+      selector:
+        boolean:
+    ende:
+      required: false
+      example: "2030-09-03"
+      selector:
+        date:
+    km_gesamt:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 5000000
+          step: 1
+          mode: box
+          unit_of_measurement: km
+    km_zusatz:
+      required: false
+      selector:
+        number:
+          min: -1000000
+          max: 1000000
+          step: 1
+          mode: box
+          unit_of_measurement: km
+    mehrkm_satz:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: any
+          mode: box
+          unit_of_measurement: "€/km"
+    minderkm_satz:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: any
+          mode: box
+          unit_of_measurement: "€/km"
+    einmalzahlung:
+      required: false
+      selector:
+        number:
+          min: -1000000
+          max: 1000000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"

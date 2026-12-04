@@ -1,0 +1,82 @@
+# peBs Leasingrechner
+
+Home-Assistant-Integration für Leasingverträge mit Kilometerabrechnung: Restlaufzeit, der **bis heute erlaubte
+Kilometerstand**, Abweichung, Prognose bis Vertragsende, Mehr-/Minderkilometer-Kosten und alle Zahlungen – auch wenn der
+Vertrag während der Laufzeit geändert wurde (neue Rate, mehr Kilometer ab einem Datum, Verlängerung).
+
+Wiederverwendbar: Jeder Leasingvertrag ist ein eigener Eintrag. Fürs nächste Leasing einfach einen weiteren Eintrag anlegen.
+
+## Was gerechnet wird
+
+| | |
+|---|---|
+| **Laufzeit** | Restlaufzeit (Tage und „2 Jahre, 8 Monate, 30 Tage“), Vertragsmonat x von y, Fortschritt |
+| **Kilometer** | Tachostand, gefahrene km, erlaubt bis heute, erlaubter Tachostand heute, Abweichung (km und %), erlaubt gesamt, verbleibend |
+| **Ab jetzt** | wie viele km du ab heute pro Monat/Tag noch fahren darfst (mit und ohne Freikilometer) |
+| **Prognose** | Tachostand und Mehr-/Minderkilometer am Vertragsende, Abrechnung in €, wählbar nach Tempo der letzten 30/90/365 Tage, seit Vertragsbeginn oder seit der letzten Vertragsänderung |
+| **Kosten** | aktuelle Rate, bisher bezahlt, noch offen, Gesamtkosten inkl. Prognose, Kosten pro Monat und pro km |
+| **Angebote** | Angebote des Leasinggebers eintragen und gegenrechnen (mit/ohne Angebot) |
+
+### Rechenweise
+
+- Erlaubte Kilometer laufen **tagesgenau** auf: km/Jahr ÷ 365,25 je Tag (48 Monate × 20.000 km/Jahr = genau 80.000 km).
+- Eine **Vertragsänderung gilt ab ihrem Datum** – die Zeit davor behält ihre bisherigen km/Jahr. Beispiel: bis
+  30.09.2025 20.000 km/Jahr, ab 01.10.2025 33.500 km/Jahr. Wahlweise rückwirkend ab Vertragsbeginn.
+- Nennt der Leasinggeber eine **Gesamtlaufleistung** (z. B. „ca. 152.800 km“), wird die Soll-Kurve darauf abgestimmt.
+- Raten wie beim Leasinggeber: Kalendermonate, erster und letzter Monat anteilig, fällig am Monatsersten.
+- **Freikilometer**: als Freibetrag (nur km über der Toleranz werden berechnet) oder Freigrenze; erstattete
+  Minderkilometer lassen sich deckeln (z. B. 10.000 km).
+- Der Tachostand kommt aus einem Sensor (Fahrzeug-Integration); der Verlauf aus der Langzeitstatistik. Aussetzer
+  (0 km, Rücksprünge, unmögliche Sprünge) werden ignoriert. Ohne Sensor: Kilometerstand von Hand eintragen.
+
+## Installation
+
+1. Marketplace (HACS) → ⋮ → Benutzerdefinierte Repositories → `https://github.com/bryce2071/pebs_leasingrechner_brutal`, Typ *Integration*.
+2. **peBs Leasingrechner** herunterladen, Home Assistant neu starten.
+3. Einstellungen → Geräte & Dienste → Integration hinzufügen → **peBs Leasingrechner**.
+
+## Einrichtung
+
+1. **Leasingvertrag**: Fahrzeug, Kennzeichen, Leasinggeber, Vertragsnummer, Beginn, Laufzeit, km/Jahr, Rate,
+   Sonderzahlung – die Werte aus dem *ursprünglichen* Vertrag.
+2. **Kilometer und Abrechnung**: Kilometer-Sensor, Tachostand bei Übergabe, Mehr-/Minderkilometer-Satz, Freikilometer.
+3. Änderungen während der Laufzeit: **Konfigurieren → Vertragsänderung oder Angebot eintragen** – nur ausfüllen, was sich
+   ändert (Gilt ab, neue Rate, neue km/Jahr, neues Vertragsende, Gesamtlaufleistung laut Leasinggeber, neuer
+   Mehrkilometer-Satz, km-Paket, Einmalzahlung). Als *Angebot* eingetragen, wird es nur gegengerechnet; mit
+   *Angebot annehmen* gilt es im Vertrag.
+
+## Karte
+
+Die Karte wird von der Integration automatisch geladen und steht in der Kartenauswahl als **peBs Leasingrechner**.
+
+```yaml
+type: custom:pebs-leasingrechner-karte
+entity: sensor.leasing_mg_zs_ev_status
+# titel: Leasing MG
+# kompakt: true
+```
+
+## Entitäten (Beispiel „MG ZS EV“)
+
+- `sensor.leasing_mg_zs_ev_status` – Im Plan / Über Plan / Unter Plan, mit Empfehlung (Daten für die Karte)
+- `sensor.leasing_mg_zs_ev_restlaufzeit`, `…_vertragsende`, `…_laufzeit_fortschritt`
+- `sensor.leasing_mg_zs_ev_kilometerstand`, `…_gefahrene_kilometer`, `…_erlaubte_kilometer_bis_heute`,
+  `…_erlaubter_kilometerstand_heute`, `…_abweichung_zum_soll`, `…_erlaubte_kilometer_gesamt`, `…_verbleibende_kilometer`,
+  `…_ab_jetzt_erlaubt_pro_monat`, `…_fahrleistung_pro_jahr`
+- `sensor.leasing_mg_zs_ev_prognose_kilometerstand_bei_vertragsende`, `…_prognose_mehr_oder_minderkilometer`,
+  `…_prognose_kilometer_abrechnung`, `…_abrechnung_bei_vertragstempo_ab_heute`
+- `sensor.leasing_mg_zs_ev_aktuelle_monatsrate`, `…_bisher_bezahlt`, `…_noch_zu_zahlen`, `…_gesamtkosten_prognose`,
+  `…_kosten_pro_kilometer_prognose`
+- `binary_sensor.leasing_mg_zs_ev_nachzahlung_droht`
+- `select.leasing_mg_zs_ev_prognose_basis`, `number.leasing_mg_zs_ev_kilometerstand_eintragen`
+- je Angebot `sensor.leasing_mg_zs_ev_angebot_…` (Ersparnis pro Monat, Vergleich als Attribute)
+
+## Dienste
+
+- `pebs_leasingrechner.km_stand_setzen` – Tachostand von Hand setzen
+- `pebs_leasingrechner.angebot_pruefen` – ein Angebot gegenrechnen, ohne es zu speichern (Antwort mit Vergleich)
+- `pebs_leasingrechner.neu_berechnen` – Verlauf neu laden und neu rechnen
+
+## Versionen
+
+- **1.0.0** – erste Version: Vertrag mit Änderungen und Angeboten, Prognose-Basis wählbar, Karte mit Soll/Ist-Diagramm.

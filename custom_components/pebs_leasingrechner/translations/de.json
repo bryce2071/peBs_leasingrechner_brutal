@@ -1,0 +1,259 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Leasingvertrag",
+        "description": "Die Werte aus dem ursprünglichen Leasingvertrag. Spätere Änderungen (neue Rate, mehr Kilometer, Verlängerung) trägst du danach unter „Konfigurieren“ als Vertragsänderung ein.",
+        "data": {
+          "fahrzeug": "Fahrzeug",
+          "kennzeichen": "Kennzeichen",
+          "leasinggeber": "Leasinggeber",
+          "vertragsnummer": "Vertragsnummer",
+          "beginn": "Vertragsbeginn",
+          "laufzeit_monate": "Laufzeit",
+          "ende": "Vertragsende (optional)",
+          "km_jahr": "Kilometer pro Jahr",
+          "km_gesamt": "Gesamtlaufleistung laut Vertrag (optional)",
+          "rate": "Monatsrate (brutto)",
+          "sonderzahlung": "Leasingsonderzahlung",
+          "nebenkosten": "Einmalige Nebenkosten"
+        },
+        "data_description": {
+          "fahrzeug": "Z. B. „MG ZS EV“ – daraus werden Gerät und Entitäten benannt.",
+          "beginn": "Tag der Übernahme laut Leasingbestätigung.",
+          "laufzeit_monate": "Vereinbarte Laufzeit in Monaten.",
+          "ende": "Leer lassen, dann wird es aus Beginn und Laufzeit berechnet (Beginn 04.09.2024 + 48 Monate → 03.09.2028).",
+          "km_gesamt": "Nur ausfüllen, wenn im Vertrag eine feste Gesamtlaufleistung steht, die von km/Jahr × Laufzeit abweicht.",
+          "nebenkosten": "Überführung, Zulassung usw. – nur wenn nicht schon in der Rate enthalten."
+        }
+      },
+      "abrechnung": {
+        "title": "Kilometer und Abrechnung",
+        "description": "Woher der Tachostand kommt und wie Mehr- und Minderkilometer am Vertragsende abgerechnet werden.",
+        "data": {
+          "km_sensor": "Sensor für den Kilometerstand",
+          "start_km": "Kilometerstand bei Übergabe",
+          "mehrkm_satz": "Mehrkilometer (€ je km, brutto)",
+          "minderkm_satz": "Minderkilometer (€ je km, brutto)",
+          "freikm": "Freikilometer / Toleranz",
+          "freikm_art": "Art der Freikilometer",
+          "minderkm_max": "Höchstens erstattete Minderkilometer"
+        },
+        "data_description": {
+          "km_sensor": "Z. B. der Kilometerstand aus der Fahrzeug-Integration. Leer lassen, wenn du den Stand von Hand einträgst.",
+          "start_km": "Kilometer, die bei der Übergabe schon auf dem Tacho standen (stehen im Übergabeprotokoll). Sie zählen nicht zur Laufleistung.",
+          "freikm": "Kilometer, die bei der Abrechnung nicht berechnet werden (z. B. 2.500).",
+          "minderkm_max": "Viele Leasinggeber erstatten höchstens 10.000 Minderkilometer. 0 = unbegrenzt."
+        }
+      }
+    },
+    "error": {
+      "ende_vor_beginn": "Das Vertragsende muss nach dem Vertragsbeginn liegen.",
+      "datum_ungueltig": "Ein Datum ist ungültig."
+    },
+    "abort": {
+      "already_configured": "Diesen Leasingvertrag gibt es schon."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Leasingvertrag bearbeiten",
+        "description": "Vertragsänderungen und Angebote:\n{aenderungen}",
+        "menu_options": {
+          "vertrag": "Vertragsdaten ändern",
+          "abrechnung": "Kilometerquelle und Abrechnung ändern",
+          "aenderung_neu": "Vertragsänderung oder Angebot eintragen",
+          "aenderung_waehlen": "Vertragsänderung oder Angebot bearbeiten, annehmen oder löschen"
+        }
+      },
+      "vertrag": {
+        "title": "Vertragsdaten",
+        "description": "Die Werte aus dem ursprünglichen Vertrag. Änderungen während der Laufzeit bitte als Vertragsänderung eintragen, damit der Verlauf stimmt.",
+        "data": {
+          "fahrzeug": "Fahrzeug",
+          "kennzeichen": "Kennzeichen",
+          "leasinggeber": "Leasinggeber",
+          "vertragsnummer": "Vertragsnummer",
+          "beginn": "Vertragsbeginn",
+          "laufzeit_monate": "Laufzeit",
+          "ende": "Vertragsende (optional)",
+          "km_jahr": "Kilometer pro Jahr",
+          "km_gesamt": "Gesamtlaufleistung laut Vertrag (optional)",
+          "rate": "Monatsrate (brutto)",
+          "sonderzahlung": "Leasingsonderzahlung",
+          "nebenkosten": "Einmalige Nebenkosten"
+        },
+        "data_description": {
+          "ende": "Leer lassen, dann wird es aus Beginn und Laufzeit berechnet.",
+          "km_gesamt": "Nur ausfüllen, wenn im Vertrag eine feste Gesamtlaufleistung steht."
+        }
+      },
+      "abrechnung": {
+        "title": "Kilometer und Abrechnung",
+        "data": {
+          "km_sensor": "Sensor für den Kilometerstand",
+          "start_km": "Kilometerstand bei Übergabe",
+          "mehrkm_satz": "Mehrkilometer (€ je km, brutto)",
+          "minderkm_satz": "Minderkilometer (€ je km, brutto)",
+          "freikm": "Freikilometer / Toleranz",
+          "freikm_art": "Art der Freikilometer",
+          "minderkm_max": "Höchstens erstattete Minderkilometer"
+        },
+        "data_description": {
+          "km_sensor": "Leer lassen, wenn du den Stand von Hand einträgst.",
+          "start_km": "Kilometer bei der Übergabe (Übergabeprotokoll). Sie zählen nicht zur Laufleistung.",
+          "minderkm_max": "0 = unbegrenzt."
+        }
+      },
+      "aenderung_neu": {
+        "title": "Vertragsänderung oder Angebot",
+        "description": "Nur ausfüllen, was sich ändert. „Angebot“ rechnet nur zum Vergleich mit – erst „angenommen“ verändert die Rechnung.",
+        "data": {
+          "titel": "Bezeichnung",
+          "status": "Art",
+          "datum": "Gilt ab",
+          "rate": "Neue Monatsrate (brutto)",
+          "km_jahr": "Neue Kilometer pro Jahr",
+          "km_rueckwirkend": "Kilometer gelten rückwirkend ab Vertragsbeginn",
+          "ende": "Neues Vertragsende",
+          "km_gesamt": "Gesamtlaufleistung laut Leasinggeber",
+          "km_zusatz": "Zusätzliche Kilometer (Paket)",
+          "mehrkm_satz": "Neuer Mehrkilometer-Satz (€/km)",
+          "minderkm_satz": "Neuer Minderkilometer-Satz (€/km)",
+          "freikm": "Neue Freikilometer",
+          "einmalzahlung": "Einmalzahlung / Nachzahlung",
+          "notiz": "Notiz"
+        },
+        "data_description": {
+          "datum": "Ab wann die neue Rate und die neuen km/Jahr gelten (z. B. 01.10.2025).",
+          "km_jahr": "Die neuen km/Jahr gelten nur ab „Gilt ab“ – die Zeit davor behält ihre bisherigen km/Jahr.",
+          "km_rueckwirkend": "Nur anhaken, wenn der Leasinggeber die neuen km/Jahr für die ganze Laufzeit ansetzt (dann meist mit Nachzahlung).",
+          "km_gesamt": "Wenn der Leasinggeber eine Gesamtlaufleistung nennt (z. B. 152.800 km), wird die Rechnung darauf abgestimmt.",
+          "km_zusatz": "Gekauftes Kilometerpaket; wird ab „Gilt ab“ bis zum Vertragsende verteilt.",
+          "einmalzahlung": "Positiv = du zahlst, negativ = Gutschrift."
+        }
+      },
+      "aenderung_waehlen": {
+        "title": "Vertragsänderung auswählen",
+        "data": {
+          "aenderung": "Eintrag",
+          "aktion": "Was soll passieren?"
+        }
+      },
+      "aenderung_bearbeiten": {
+        "title": "Vertragsänderung bearbeiten",
+        "description": "{titel}",
+        "data": {
+          "titel": "Bezeichnung",
+          "status": "Art",
+          "datum": "Gilt ab",
+          "rate": "Neue Monatsrate (brutto)",
+          "km_jahr": "Neue Kilometer pro Jahr",
+          "km_rueckwirkend": "Kilometer gelten rückwirkend ab Vertragsbeginn",
+          "ende": "Neues Vertragsende",
+          "km_gesamt": "Gesamtlaufleistung laut Leasinggeber",
+          "km_zusatz": "Zusätzliche Kilometer (Paket)",
+          "mehrkm_satz": "Neuer Mehrkilometer-Satz (€/km)",
+          "minderkm_satz": "Neuer Minderkilometer-Satz (€/km)",
+          "freikm": "Neue Freikilometer",
+          "einmalzahlung": "Einmalzahlung / Nachzahlung",
+          "notiz": "Notiz"
+        },
+        "data_description": {
+          "km_jahr": "Gilt nur ab „Gilt ab“ – die Zeit davor behält ihre bisherigen km/Jahr.",
+          "km_gesamt": "Wenn der Leasinggeber eine Gesamtlaufleistung nennt, wird die Rechnung darauf abgestimmt."
+        }
+      },
+      "aenderung_loeschen": {
+        "title": "Vertragsänderung löschen",
+        "description": "{titel} wirklich löschen?",
+        "data": {
+          "bestaetigen": "Ja, löschen"
+        }
+      }
+    },
+    "error": {
+      "keine_aenderung": "Bitte mindestens eine Änderung angeben (z. B. neue Rate, km/Jahr oder Vertragsende).",
+      "datum_vor_beginn": "Das Datum liegt vor dem Vertragsbeginn.",
+      "ende_vor_beginn": "Das Vertragsende muss nach dem Vertragsbeginn liegen.",
+      "datum_ungueltig": "Ein Datum ist ungültig."
+    },
+    "abort": {
+      "keine_aenderungen": "Es sind noch keine Vertragsänderungen eingetragen.",
+      "nicht_gefunden": "Den Eintrag gibt es nicht mehr.",
+      "nicht_geloescht": "Nichts gelöscht."
+    }
+  },
+  "selector": {
+    "freikm_art": {
+      "options": {
+        "freibetrag": "Freibetrag – nur Kilometer über der Toleranz werden berechnet",
+        "freigrenze": "Freigrenze – wird sie überschritten, zählen alle Kilometer"
+      }
+    },
+    "status": {
+      "options": {
+        "aktiv": "Angenommen – gilt im Vertrag",
+        "angebot": "Angebot – nur zum Vergleich"
+      }
+    },
+    "aktion": {
+      "options": {
+        "bearbeiten": "Bearbeiten",
+        "annehmen": "Angebot annehmen (gilt dann im Vertrag)",
+        "loeschen": "Löschen"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "im_plan": "Im Plan",
+          "ueber_plan": "Über Plan",
+          "unter_plan": "Unter Plan",
+          "nicht_begonnen": "Noch nicht begonnen",
+          "beendet": "Beendet",
+          "unbekannt": "Kein Kilometerstand"
+        }
+      }
+    }
+  },
+  "services": {
+    "km_stand_setzen": {
+      "name": "Kilometerstand setzen",
+      "description": "Trägt den aktuellen Tachostand von Hand ein (überschreibt auch einen falschen Wert).",
+      "fields": {
+        "eintrag": {"name": "Leasingvertrag", "description": "Nur nötig, wenn es mehrere Verträge gibt."},
+        "km": {"name": "Kilometerstand", "description": "Aktueller Tachostand in km."}
+      }
+    },
+    "neu_berechnen": {
+      "name": "Neu berechnen",
+      "description": "Liest den Kilometerverlauf neu aus der Statistik und rechnet alles neu.",
+      "fields": {
+        "eintrag": {"name": "Leasingvertrag", "description": "Nur nötig, wenn es mehrere Verträge gibt."}
+      }
+    },
+    "angebot_pruefen": {
+      "name": "Angebot prüfen",
+      "description": "Rechnet ein Angebot des Leasinggebers gegen, ohne es zu speichern (Antwort mit Vergleich).",
+      "fields": {
+        "eintrag": {"name": "Leasingvertrag", "description": "Nur nötig, wenn es mehrere Verträge gibt."},
+        "titel": {"name": "Bezeichnung", "description": "Name des Angebots."},
+        "datum": {"name": "Gilt ab", "description": "Ab wann das Angebot gelten würde."},
+        "rate": {"name": "Neue Monatsrate", "description": "Brutto pro Monat."},
+        "km_jahr": {"name": "Neue Kilometer pro Jahr", "description": "Ab „Gilt ab“."},
+        "km_rueckwirkend": {"name": "Rückwirkend", "description": "km/Jahr gelten ab Vertragsbeginn."},
+        "ende": {"name": "Neues Vertragsende", "description": "Bei einer Verlängerung."},
+        "km_gesamt": {"name": "Gesamtlaufleistung", "description": "Vom Leasinggeber genannte Gesamtlaufleistung."},
+        "km_zusatz": {"name": "Zusätzliche Kilometer", "description": "Kilometerpaket."},
+        "mehrkm_satz": {"name": "Mehrkilometer-Satz", "description": "€ je km."},
+        "minderkm_satz": {"name": "Minderkilometer-Satz", "description": "€ je km."},
+        "einmalzahlung": {"name": "Einmalzahlung", "description": "Positiv = du zahlst."}
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "domain": "pebs_leasingrechner",
+  "name": "peBs Leasingrechner",
+  "after_dependencies": ["recorder"],
+  "codeowners": ["@bryce2071"],
+  "config_flow": true,
+  "dependencies": ["http", "frontend"],
+  "documentation": "https://github.com/bryce2071/pebs_leasingrechner_brutal",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/bryce2071/pebs_leasingrechner_brutal/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}
