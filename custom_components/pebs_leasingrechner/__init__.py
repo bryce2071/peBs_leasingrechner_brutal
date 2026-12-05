@@ -14,17 +14,21 @@ Aufbau
 from __future__ import annotations
 
 import hashlib
+import uuid
 from pathlib import Path
 from typing import Any
-import uuid
 
 import voluptuous as vol
-
 from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
@@ -47,8 +51,7 @@ from .const import (
     DIENST_NEU,
     DOMAIN,
     FELD_EINTRAG,
-    KARTE_DATEI,
-    KARTE_URL,
+    KARTEN_DATEIEN,
     NAME,
     STATIC_URL,
 )
@@ -159,22 +162,26 @@ def _pruefsumme(datei: Path) -> str:
 
 
 async def _karte_anmelden(hass: HomeAssistant) -> None:
-    """Karte ausliefern und auf allen Dashboards laden (Adresse mit Prüfsumme gegen alte Caches)."""
+    """Karten ausliefern und auf allen Dashboards laden (Adressen mit Prüfsumme gegen alte Caches)."""
     merker: dict[str, Any] = hass.data.setdefault(DOMAIN, {})
     ordner = Path(__file__).parent / "frontend"
     if not merker.get("statisch"):
         await hass.http.async_register_static_paths([StaticPathConfig(STATIC_URL, str(ordner), True)])
         merker["statisch"] = True
-    if not merker.get("karte"):
-        stempel = await hass.async_add_executor_job(_pruefsumme, ordner / KARTE_DATEI)
-        url = f"{KARTE_URL}?v={stempel}"
-        frontend.add_extra_js_url(hass, url)
-        merker["karte"] = url
+    if not merker.get("karten"):
+        urls = []
+        for datei in KARTEN_DATEIEN:
+            stempel = await hass.async_add_executor_job(_pruefsumme, ordner / datei)
+            url = f"{STATIC_URL}/{datei}?v={stempel}"
+            frontend.add_extra_js_url(hass, url)
+            urls.append(url)
+        merker["karten"] = urls
     merker["nutzer"] = merker.get("nutzer", 0) + 1
 
 
 def _karte_abmelden(hass: HomeAssistant) -> None:
     merker: dict[str, Any] = hass.data.setdefault(DOMAIN, {})
     merker["nutzer"] = max(merker.get("nutzer", 1) - 1, 0)
-    if merker["nutzer"] == 0 and (url := merker.pop("karte", None)):
-        frontend.remove_extra_js_url(hass, url)
+    if merker["nutzer"] == 0:
+        for url in merker.pop("karten", []):
+            frontend.remove_extra_js_url(hass, url)

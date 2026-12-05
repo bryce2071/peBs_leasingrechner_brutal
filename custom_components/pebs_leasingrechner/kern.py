@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
 import logging
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+)
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_change,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -188,8 +198,10 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._statistik = {}
             return
         try:
-            from homeassistant.components.recorder import get_instance  # noqa: PLC0415
-            from homeassistant.components.recorder.statistics import statistics_during_period  # noqa: PLC0415
+            from homeassistant.components.recorder import get_instance
+            from homeassistant.components.recorder.statistics import (
+                statistics_during_period,
+            )
         except ImportError:
             return
         try:
@@ -249,7 +261,7 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _neu_rechnen(self) -> None:
         try:
             self.async_set_updated_data(self.berechnen())
-        except Exception:  # noqa: BLE001
+        except Exception:
             _LOGGER.exception("Neuberechnung fehlgeschlagen")
 
     @callback

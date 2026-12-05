@@ -79,7 +79,7 @@ def _verlauf() -> dict[date, float]:
     }
 
 
-JETZT = datetime(2026, 12, 4, 23, 0)
+JETZT = datetime(2026, 12, 4, 23, 0)  # noqa: DTZ001 – der Rechenkern arbeitet bewusst mit naiver Ortszeit
 
 
 def test_grundvertrag_genau_80000_km_und_ende():
@@ -139,7 +139,7 @@ def test_mg_prognose_und_abrechnung():
     assert 34000 < erg2["tempo_jahr"] < 35500
     # Basis „seit letzter Änderung“: (78.381 − 32.989) / Tage seit 01.10.2025
     erg3 = rechner.berechnen(v, JETZT, 78381, _verlauf(), "seit_aenderung")
-    tage = (JETZT - datetime(2025, 10, 1)).total_seconds() / 86400
+    tage = (JETZT - datetime(2025, 10, 1)).total_seconds() / 86400  # noqa: DTZ001 – der Rechenkern arbeitet bewusst mit naiver Ortszeit
     assert erg3["tempo_jahr"] == pytest.approx((78381 - 32989) / tage * 365.25, abs=2)
 
 
@@ -203,14 +203,14 @@ def test_rueckwirkend_und_kilometerpaket():
 
 def test_vor_beginn_ohne_km_und_nach_ende():
     v = rechner.vertrag_aus_einstellungen({**MG, "aenderungen": []})
-    vorher = rechner.berechnen(v, datetime(2024, 8, 1, 12), None)
+    vorher = rechner.berechnen(v, datetime(2024, 8, 1, 12), None)  # noqa: DTZ001 – der Rechenkern arbeitet bewusst mit naiver Ortszeit
     assert vorher["zustand"] == "nicht_begonnen"
     assert vorher["status"] == "nicht_begonnen"
     assert vorher["bezahlt"] == 0
     ohne_km = rechner.berechnen(v, JETZT, None)
     assert ohne_km["status"] == "unbekannt"
     assert ohne_km["prognose_abrechnung"] is None
-    nachher = rechner.berechnen(v, datetime(2029, 1, 1, 12), 95000)
+    nachher = rechner.berechnen(v, datetime(2029, 1, 1, 12), 95000)  # noqa: DTZ001 – der Rechenkern arbeitet bewusst mit naiver Ortszeit
     assert nachher["zustand"] == "beendet"
     assert nachher["restlaufzeit_tage"] == 0
     assert nachher["prognose_differenz"] == 15000
@@ -230,3 +230,56 @@ def test_texte():
     assert rechner.km_text(152800) == "152.800 km"
     assert rechner.eur_text(3446.5) == "3.446,50 €"
     assert rechner.zeitspanne_text(date(2026, 12, 4), date(2027, 1, 5)) == "1 Monat, 1 Tag"
+
+
+def test_cockpit_daten():
+    v = rechner.vertrag_aus_einstellungen(MG)
+    erg = rechner.berechnen(v, JETZT, 78381, _verlauf(), "365_tage")
+    c = erg["cockpit"]
+    # 61 Kalendermonate (Sep 2024 … Sep 2029), Monatswerte summieren sich zum Gesamt-Soll
+    assert len(c["monate"]) == 61
+    assert sum(m["soll"] for m in c["monate"]) == pytest.approx(152800, abs=40)
+    assert sum(m["rate"] for m in c["monate"]) == pytest.approx(erg["raten_gesamt"], abs=0.05)
+    laufend = [m for m in c["monate"] if m["laufend"]]
+    assert len(laufend) == 1 and laufend[0]["monat"] == "2026-12" and laufend[0]["ist_kum"] == 78381
+    assert laufend[0]["abw_kum"] == erg["abweichung"]
+    sept25 = next(m for m in c["monate"] if m["monat"] == "2025-09")
+    assert sept25["ist_kum"] == 32989
+    # Datenlücke Ende Januar 2025: Januar (Ende geschätzt) und Februar (Anfang geschätzt) sind geschätzt
+    geschaetzt = {m["monat"]: m["geschaetzt"] for m in c["monate"]}
+    assert geschaetzt["2024-12"] is False and geschaetzt["2025-01"] is True
+    assert geschaetzt["2025-02"] is True and geschaetzt["2025-03"] is False
+    assert geschaetzt["2027-01"] is False  # Zukunft
+    # Jahre: Summe der erlaubten km je Kalender-/Vertragsjahr = Gesamt-Soll
+    assert sum(j["soll"] for j in c["kalenderjahre"]) == pytest.approx(152800, abs=10)
+    assert sum(j["soll"] for j in c["vertragsjahre"]) == pytest.approx(152800, abs=10)
+    assert [j["name"] for j in c["vertragsjahre"]][-1] == "5. Vertragsjahr"
+    # Prognose je Basis = Hauptprognose bei gleicher Basis
+    p365 = next(p for p in c["prognosen"] if p["key"] == "365_tage")
+    assert p365["abrechnung"] == erg["prognose_abrechnung"]
+    # Szenario „genau im Rahmen“ landet bei 0 km Differenz
+    rahmen = next(s for s in c["szenarien"] if "genau im Rahmen" in s["label"])
+    assert abs(rahmen["differenz"]) <= 15
+    # Ursprungsvertrag: 48 Monate, 80.000 km, 0,1301 €/km
+    u = c["vertragsvergleich"]["ursprung"]
+    assert u["ende"] == "2028-09-03" and u["soll_gesamt"] == 80000 and u["mehrkm_satz"] == 0.1301
+    assert c["vertragsvergleich"]["hat_aenderungen"] is True
+    assert "weniger" in c["vertragsvergleich"]["fazit"]
+    assert c["naechste_rate"] == {"datum": "2027-01-01", "betrag": 363.24}
+    assert c["budget"]["datum"] < "2029-09-03"
+    assert c["ringe"]["kilometer"] == pytest.approx(78381 / 152800 * 100, abs=0.1)
+
+
+def test_vertragshistorie_listenansicht():
+    angebot = {"id": "neu", "datum": "2027-01-01", "titel": "Angebot 45.000 km", "status": "angebot", "rate": 399.0, "km_jahr": 45000}
+    v = rechner.vertrag_aus_einstellungen({**MG, "aenderungen": MG["aenderungen"] + [angebot]})
+    erg = rechner.berechnen(v, JETZT, 78381, _verlauf(), "365_tage")
+    h = erg["cockpit"]["historie"]
+    assert [z["art"] for z in h] == ["erstvertrag", "aenderung", "angebot"]
+    erst, aend, ang = h
+    assert erst["titel"] == "Erstvertrag" and erst["geaendert"] == [] and erst["vorher"] is None
+    assert erst["werte"]["ende"] == "2028-09-03" and erst["werte"]["rate"] == 325.66 and erst["werte"]["soll_gesamt"] == 80000
+    assert aend["datum"] == "2025-10-01" and aend["werte"]["rate"] == 363.24 and aend["werte"]["km_jahr_ab"] == "2025-10-01"
+    assert set(aend["geaendert"]) == {"ende", "laufzeit_monate", "km_jahr", "soll_gesamt", "rate", "mehrkm_satz"}
+    assert aend["vorher"]["rate"] == 325.66
+    assert ang["werte"]["rate"] == 399.0 and "km_jahr" in ang["geaendert"] and ang["vorher"]["rate"] == 363.24

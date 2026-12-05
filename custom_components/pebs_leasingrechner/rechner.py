@@ -18,6 +18,7 @@ import bisect
 import calendar
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
+from itertools import pairwise
 from typing import Any
 
 TYP = "pebs_leasingrechner"
@@ -99,6 +100,8 @@ def zeitspanne_text(von: date, bis: date) -> str:
 
 
 def _tsd(wert: float, stellen: int = 0) -> str:
+    if abs(wert) < 0.5 * 10**-stellen:
+        wert = 0.0  # kein „-0,00“
     text = f"{wert:,.{stellen}f}"
     return text.replace(",", "§").replace(".", ",").replace("§", ".")
 
@@ -139,7 +142,7 @@ def _r(wert: float | None, stellen: int = 0) -> float | int | None:
     if wert is None:
         return None
     if stellen == 0:
-        return int(round(wert))
+        return round(wert)
     return round(wert, stellen)
 
 
@@ -357,7 +360,7 @@ class Plan:
             erster = max(self.beginn, monat)
             letzter = min(self.ende, date(monat.year, monat.month, tage))
             grenzen = [erster] + [ab for ab, _ in self.raten if erster < ab <= letzter] + [letzter + timedelta(days=1)]
-            betrag = sum(self.rate_am(a) * (b - a).days / tage for a, b in zip(grenzen, grenzen[1:], strict=False))
+            betrag = sum(self.rate_am(a) * (b - a).days / tage for a, b in pairwise(grenzen))
             posten.append((erster, monat, round(betrag, 2)))
             monat = monate_addieren(monat, 1)
         return posten
@@ -484,6 +487,15 @@ def km_am(verlauf: dict[date, float], tag: date) -> float | None:
     a, b = tage[i], tage[i + 1]
     anteil = (tag - a).days / (b - a).days
     return verlauf[a] + (verlauf[b] - verlauf[a]) * anteil
+
+
+def km_am_genau(verlauf: dict[date, float], tag: date, toleranz: int = 2) -> bool:
+    """Gibt es einen echten Messwert höchstens ``toleranz`` Tage neben ``tag``? (sonst ist der Wert geschätzt)."""
+    if not verlauf:
+        return False
+    tage = sorted(verlauf)
+    i = bisect.bisect_left(tage, tag - timedelta(days=toleranz))
+    return i < len(tage) and tage[i] <= tag + timedelta(days=toleranz)
 
 
 def _tage_seit(jetzt: datetime, d: date) -> float:
@@ -892,6 +904,7 @@ def berechnen(
         for a in sorted(v.aenderungen, key=lambda a: (a.datum, a.id))
         if a.status == STATUS_ANGEBOT
     ]
+    erg["cockpit"] = _cockpit(v, plan, jetzt, verlauf, erg, tempo, tempo_tag)
     return erg
 
 
@@ -901,3 +914,402 @@ def _monat_nr(plan: Plan, heute: date) -> int:
         return 0
     jahre, monate, tage = zeitspanne(plan.beginn, min(heute, plan.ende) + timedelta(days=1))
     return jahre * 12 + monate + (1 if tage else 0)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Cockpit: Monats- und Jahreswerte, Prognosen je Basis, Szenarien und Gegenüberstellungen
+# ---------------------------------------------------------------------------------------------------------------------
+
+SZENARIO_KM_MONAT = (1500, 2000, 2500, 3000, 3500, 4000)
+
+
+def _ist_bis(
+    plan: Plan, d: date, heute: date, verlauf: dict[date, float], gefahren: float | None
+) -> tuple[float | None, bool]:
+    """Gefahrene km bis zum Ende von ``d`` (bis jetzt, wenn ``d`` heute oder später ist) – und ob der Wert geschätzt ist."""
+    if d < plan.beginn:
+        return 0.0, False
+    if d >= heute:
+        return gefahren, False
+    km = km_am(verlauf, d)
+    if km is None:
+        return None, False
+    return max(km - plan.start_km, 0.0), not km_am_genau(verlauf, d)
+
+
+def _monate(plan: Plan, jetzt: datetime, verlauf: dict[date, float], gefahren: float | None) -> list[dict[str, Any]]:
+    """Je Kalendermonat der Laufzeit: erlaubte und gefahrene km, kumulierte Abweichung, Rate."""
+    heute = jetzt.date()
+    x_jetzt = min(max(_tage_seit(jetzt, plan.beginn), 0.0), float(plan.ende_tag))
+    raten = {monat: (faellig, betrag) for faellig, monat, betrag in plan.monatsabrechnung()}
+    zeilen: list[dict[str, Any]] = []
+    soll_vorher = 0.0
+    ist_vorher: float | None = 0.0
+    geschaetzt_vorher = False
+    rate_kum = 0.0
+    monat = date(plan.beginn.year, plan.beginn.month, 1)
+    while monat <= plan.ende:
+        erster = max(plan.beginn, monat)
+        letzter = min(plan.ende, date(monat.year, monat.month, calendar.monthrange(monat.year, monat.month)[1]))
+        zukunft = erster > heute
+        laufend = not zukunft and letzter >= heute
+        soll_kum = plan.soll_am_tagesende(letzter)
+        faellig, betrag = raten.get(monat, (erster, 0.0))
+        rate_kum += betrag
+        if zukunft:
+            ist_kum, geschaetzt_ende = None, False
+        else:
+            ist_kum, geschaetzt_ende = _ist_bis(plan, letzter, heute, verlauf, gefahren)
+        ist_m = ist_kum - ist_vorher if ist_kum is not None and ist_vorher is not None else None
+        # Monatswert = Stand am Monatsende − Stand am Vormonatsende: geschätzt, wenn einer der beiden geschätzt ist
+        geschaetzt = ist_m is not None and (geschaetzt_ende or geschaetzt_vorher)
+        soll_bezug = plan.soll(x_jetzt) if laufend else soll_kum
+        zeilen.append(
+            {
+                "monat": monat.strftime("%Y-%m"),
+                "tage": (letzter - erster).days + 1,
+                "soll": _r(soll_kum - soll_vorher),
+                "soll_bis_jetzt": _r(plan.soll(x_jetzt) - soll_vorher) if laufend else None,
+                "soll_kum": _r(soll_kum),
+                "ist": _r(ist_m),
+                "ist_kum": _r(ist_kum),
+                "abw_kum": _r(ist_kum - soll_bezug) if ist_kum is not None else None,
+                "rate": round(betrag, 2),
+                "rate_kum": round(rate_kum, 2),
+                "bezahlt": faellig <= heute,
+                "laufend": laufend,
+                "zukunft": zukunft,
+                "geschaetzt": geschaetzt,
+            }
+        )
+        soll_vorher = soll_kum
+        ist_vorher = ist_kum
+        geschaetzt_vorher = geschaetzt_ende
+        monat = monate_addieren(monat, 1)
+    return zeilen
+
+
+def _zeitraeume(
+    plan: Plan,
+    jetzt: datetime,
+    verlauf: dict[date, float],
+    gefahren: float | None,
+    perioden: list[tuple[str, date, date]],
+) -> list[dict[str, Any]]:
+    """Erlaubt/gefahren/Raten je Zeitraum (Kalenderjahre oder Vertragsjahre)."""
+    heute = jetzt.date()
+    x_jetzt = min(max(_tage_seit(jetzt, plan.beginn), 0.0), float(plan.ende_tag))
+    posten = plan.monatsabrechnung()
+    zeilen: list[dict[str, Any]] = []
+    for name, von, bis in perioden:
+        von, bis = max(von, plan.beginn), min(bis, plan.ende)
+        if bis < von:
+            continue
+        zukunft = von > heute
+        laufend = not zukunft and bis >= heute
+        soll_anfang = plan.soll(float(plan.tag(von)))
+        soll = plan.soll_am_tagesende(bis) - soll_anfang
+        soll_jetzt = None if zukunft else (plan.soll(x_jetzt) - soll_anfang if laufend else soll)
+        if zukunft:
+            ist, geschaetzt = None, False
+        else:
+            ende, g1 = _ist_bis(plan, bis, heute, verlauf, gefahren)
+            anfang, g2 = _ist_bis(plan, von - timedelta(days=1), heute, verlauf, gefahren)
+            ist = ende - anfang if ende is not None and anfang is not None else None
+            geschaetzt = g1 or g2
+        zeilen.append(
+            {
+                "name": name,
+                "von": von.isoformat(),
+                "bis": bis.isoformat(),
+                "soll": _r(soll),
+                "soll_bis_jetzt": _r(soll_jetzt),
+                "ist": _r(ist),
+                "differenz": _r(ist - soll_jetzt) if ist is not None and soll_jetzt is not None else None,
+                "raten": round(sum(b for f, _, b in posten if von <= f <= bis), 2),
+                "laufend": laufend,
+                "zukunft": zukunft,
+                "geschaetzt": geschaetzt,
+            }
+        )
+    return zeilen
+
+
+def _prognosen(plan: Plan, gefahren: float, rest_tage: float, tempo: dict[str, float | None]) -> list[dict[str, Any]]:
+    zeilen = []
+    for basis in BASEN:
+        t = tempo.get(basis)
+        zeile: dict[str, Any] = {"key": basis, "name": BASIS_NAMEN[basis], "km_jahr": None}
+        if t is not None:
+            prognose = gefahren + t * rest_tage
+            differenz = prognose - plan.soll_gesamt
+            abr = plan.abrechnung(differenz)
+            zeile.update(
+                km_jahr=_r(t * TAGE_JAHR),
+                km_monat=_r(t * TAGE_MONAT),
+                prognose_km_stand=_r(plan.start_km + prognose),
+                prognose_gefahren=_r(prognose),
+                differenz=_r(differenz),
+                abrechnung=round(abr["betrag"], 2),
+                abrechnung_km=_r(abr["km"]),
+                art=abr["art"],
+            )
+        zeilen.append(zeile)
+    return zeilen
+
+
+def _szenarien(
+    plan: Plan, gefahren: float, rest_tage: float, besondere: list[tuple[float | None, str]]
+) -> list[dict[str, Any]]:
+    """Was wäre, wenn ich ab jetzt x km pro Monat fahre?"""
+    werte: dict[int, list[str]] = {k: [] for k in SZENARIO_KM_MONAT}
+    for wert, label in besondere:
+        if wert is not None and wert > 0:
+            werte.setdefault(round(wert), []).append(label)
+    zeilen = []
+    for km_monat in sorted(werte):
+        prognose = gefahren + km_monat / TAGE_MONAT * rest_tage
+        differenz = prognose - plan.soll_gesamt
+        abr = plan.abrechnung(differenz)
+        zeilen.append(
+            {
+                "km_monat": km_monat,
+                "km_jahr": _r(km_monat * 12),
+                "label": " · ".join(werte[km_monat]),
+                "prognose_km_stand": _r(plan.start_km + prognose),
+                "differenz": _r(differenz),
+                "abrechnung": round(abr["betrag"], 2),
+                "abrechnung_km": _r(abr["km"]),
+                "art": abr["art"],
+            }
+        )
+    return zeilen
+
+
+def _vertragsdaten(v: Vertrag, plan: Plan, szenario: dict[str, Any]) -> dict[str, Any]:
+    abr = szenario.get("abrechnung") or {}
+    return {
+        "beginn": plan.beginn.isoformat(),
+        "ende": plan.ende.isoformat(),
+        "laufzeit_monate": round(plan.laufzeit_monate, 1),
+        "km_jahr": _r(plan.km_abschnitte[-1][1]),
+        "soll_gesamt": _r(plan.soll_gesamt),
+        "rate": round(plan.raten[-1][1], 2),
+        "sonderzahlung": round(plan.sonderzahlung, 2),
+        "mehrkm_satz": plan.mehrkm_satz,
+        "minderkm_satz": plan.minderkm_satz,
+        "freikm": _r(plan.freikm),
+        "freikm_art": plan.freikm_art,
+        "minderkm_max": _r(plan.minderkm_max),
+        "raten_gesamt": round(szenario["raten_gesamt"], 2),
+        "prognose_gefahren_ende": _r(szenario["prognose_gefahren_ende"]),
+        "prognose_differenz": _r(szenario["prognose_differenz"]),
+        "abrechnung": round(abr["betrag"], 2) if abr else None,
+        "abrechnung_km": _r(abr.get("km")) if abr else None,
+        "gesamtkosten": round(szenario["gesamtkosten"], 2) if szenario["gesamtkosten"] is not None else None,
+        "kosten_pro_monat": round(szenario["kosten_pro_monat"], 2) if szenario["kosten_pro_monat"] is not None else None,
+        "kosten_pro_km": round(szenario["kosten_pro_km"], 4) if szenario["kosten_pro_km"] is not None else None,
+    }
+
+
+def _vertragsvergleich(
+    v: Vertrag, jetzt: datetime, km_stand: float | None, verlauf: dict[date, float], tempo_tag: float | None
+) -> dict[str, Any]:
+    """Ursprünglicher Vertrag (ohne Änderungen) gegen den heutigen Stand – bei gleichem Fahrtempo."""
+    heute = jetzt.date()
+    ergebnisse = {}
+    for name, plan in (("ursprung", plan_erstellen(replace(v, aenderungen=()))), ("aktuell", plan_erstellen(v))):
+        km = km_stand
+        if km_stand is not None and plan.ende < heute:
+            # Vertrag wäre schon ausgelaufen: Stand am damaligen Vertragsende
+            km = km_am(verlauf, plan.ende) or km_stand
+        ergebnisse[name] = _vertragsdaten(v, plan, _szenario(plan, jetzt, km, tempo_tag))
+    u, a = ergebnisse["ursprung"], ergebnisse["aktuell"]
+    hat_aenderungen = any(x.status == STATUS_AKTIV for x in v.aenderungen)
+    fazit = ""
+    if hat_aenderungen and u["kosten_pro_monat"] is not None and a["kosten_pro_monat"] is not None:
+        diff = u["kosten_pro_monat"] - a["kosten_pro_monat"]
+        fazit = (
+            f"Mit den Vertragsänderungen kostet das Auto voraussichtlich {eur_text(a['kosten_pro_monat'])} statt "
+            f"{eur_text(u['kosten_pro_monat'])} pro Monat (inkl. Kilometer-Abrechnung) – "
+            f"{eur_text(abs(diff))} {'weniger' if diff >= 0 else 'mehr'}."
+        )
+        u_abr = max(0.0, u["abrechnung"] or 0.0)
+        a_abr = max(0.0, a["abrechnung"] or 0.0)
+        if u_abr > 0 or a_abr > 0:
+            fazit += (
+                f" Ohne Änderung kämen am {datum_text(date.fromisoformat(u['ende']))} etwa {eur_text(u_abr)} "
+                f"Mehrkilometer-Kosten auf dich zu, so sind es etwa {eur_text(a_abr)}."
+            )
+    return {"hat_aenderungen": hat_aenderungen, "ursprung": u, "aktuell": a, "fazit": fazit}
+
+
+HISTORIE_FELDER = (
+    "ende", "laufzeit_monate", "km_jahr", "soll_gesamt", "rate", "mehrkm_satz", "minderkm_satz", "freikm",
+    "minderkm_max", "sonderzahlung",
+)
+
+
+def _vertragshistorie(
+    v: Vertrag, jetzt: datetime, km_stand: float | None, verlauf: dict[date, float], tempo_tag: float | None
+) -> list[dict[str, Any]]:
+    """Listenansicht: Erstvertrag, danach jede angenommene Änderung mit dem Stand danach, zuletzt offene Angebote."""
+    heute = jetzt.date()
+    aktive = sorted((a for a in v.aenderungen if a.status == STATUS_AKTIV), key=lambda a: (a.datum, a.id))
+    angebote = sorted((a for a in v.aenderungen if a.status == STATUS_ANGEBOT), key=lambda a: (a.datum, a.id))
+
+    def _werte(plan: Plan) -> dict[str, Any]:
+        km = km_stand
+        if km_stand is not None and plan.ende < heute:
+            km = km_am(verlauf, plan.ende) or km_stand
+        werte = _vertragsdaten(v, plan, _szenario(plan, jetzt, km, tempo_tag))
+        werte["km_jahr_ab"] = plan.km_abschnitte[-1][0].isoformat()
+        werte["rate_ab"] = plan.raten[-1][0].isoformat()
+        return werte
+
+    zeilen: list[dict[str, Any]] = []
+    vorher: dict[str, Any] | None = None
+    for i in range(len(aktive) + 1):
+        werte = _werte(plan_erstellen(replace(v, aenderungen=tuple(aktive[:i]))))
+        if i == 0:
+            zeile = {"art": "erstvertrag", "datum": v.beginn.isoformat(), "titel": "Erstvertrag", "notiz": "", "aenderung": None}
+        else:
+            a = aktive[i - 1]
+            zeile = {
+                "art": "aenderung",
+                "datum": a.datum.isoformat(),
+                "titel": a.titel or "Vertragsänderung",
+                "notiz": a.notiz,
+                "aenderung": a.als_dict(),
+            }
+        zeile["nr"] = i
+        zeile["werte"] = werte
+        zeile["vorher"] = {k: vorher[k] for k in HISTORIE_FELDER} if vorher else None
+        zeile["geaendert"] = [k for k in HISTORIE_FELDER if vorher is not None and werte[k] != vorher[k]]
+        zeilen.append(zeile)
+        vorher = werte
+    aktuell = vorher
+    for a in angebote:
+        werte = _werte(plan_erstellen(replace(v, aenderungen=(*aktive, replace(a, status=STATUS_AKTIV)))))
+        zeilen.append(
+            {
+                "art": "angebot",
+                "nr": None,
+                "datum": a.datum.isoformat(),
+                "titel": a.titel or "Angebot",
+                "notiz": a.notiz,
+                "aenderung": a.als_dict(),
+                "werte": werte,
+                "vorher": {k: aktuell[k] for k in HISTORIE_FELDER} if aktuell else None,
+                "geaendert": [k for k in HISTORIE_FELDER if aktuell is not None and werte[k] != aktuell[k]],
+            }
+        )
+    return zeilen
+
+
+def _cockpit(
+    v: Vertrag,
+    plan: Plan,
+    jetzt: datetime,
+    verlauf: dict[date, float],
+    erg: dict[str, Any],
+    tempo: dict[str, float | None],
+    tempo_tag: float | None,
+) -> dict[str, Any]:
+    """Zusatzdaten für die Cockpit-Karte."""
+    heute = jetzt.date()
+    gefahren = None if erg.get("gefahren") is None else max((erg["km_stand"] or 0) - plan.start_km, 0.0)
+    e = float(plan.ende_tag)
+    x = min(max(_tage_seit(jetzt, plan.beginn), 0.0), e)
+    rest_tage = max(e - x, 0.0)
+    monate = _monate(plan, jetzt, verlauf, gefahren)
+
+    kalenderjahre = [(str(j), date(j, 1, 1), date(j, 12, 31)) for j in range(plan.beginn.year, plan.ende.year + 1)]
+    vertragsjahre = []
+    n = 0
+    while monate_addieren(plan.beginn, 12 * n) <= plan.ende:
+        von = monate_addieren(plan.beginn, 12 * n)
+        bis = monate_addieren(plan.beginn, 12 * (n + 1)) - timedelta(days=1)
+        vertragsjahre.append((f"{n + 1}. Vertragsjahr", von, bis))
+        n += 1
+
+    posten = plan.monatsabrechnung()
+    naechste = next(((f, b) for f, _, b in posten if f > heute), None)
+    raten_offen_anzahl = sum(1 for f, _, _ in posten if f > heute)
+    kosten_fix = (erg.get("raten_gesamt") or 0) + plan.sonderzahlung + plan.nebenkosten + (erg.get("einmal_gesamt") or 0)
+
+    cockpit: dict[str, Any] = {
+        "monate": monate,
+        "kalenderjahre": _zeitraeume(plan, jetzt, verlauf, gefahren, kalenderjahre),
+        "vertragsjahre": _zeitraeume(plan, jetzt, verlauf, gefahren, vertragsjahre),
+        "vertragsvergleich": _vertragsvergleich(v, jetzt, erg.get("km_stand"), verlauf, tempo_tag),
+        "historie": _vertragshistorie(v, jetzt, erg.get("km_stand"), verlauf, tempo_tag),
+        "naechste_rate": {"datum": naechste[0].isoformat(), "betrag": naechste[1]} if naechste else None,
+        "raten_offen_anzahl": raten_offen_anzahl,
+        "laufzeit_tage": int(e),
+        "vergangene_tage": int(x),
+        "kosten_pro_tag": round(erg["gesamtkosten"] / e, 2) if erg.get("gesamtkosten") is not None and e > 0 else None,
+        "kosten_aufteilung": {
+            "raten_bezahlt": round(sum(b for f, _, b in posten if f <= heute), 2),
+            "raten_offen": round(sum(b for f, _, b in posten if f > heute), 2),
+            "sonstiges": round(plan.sonderzahlung + plan.nebenkosten + (erg.get("einmal_gesamt") or 0), 2),
+            "abrechnung": erg.get("prognose_abrechnung"),
+        },
+        "ringe": {
+            "laufzeit": erg.get("fortschritt"),
+            "kilometer": round(gefahren / plan.soll_gesamt * 100, 1) if gefahren is not None and plan.soll_gesamt else None,
+            "kosten": round((erg.get("bezahlt") or 0) / kosten_fix * 100, 1) if kosten_fix else None,
+        },
+        "prognosen": [],
+        "szenarien": [],
+        "budget": None,
+        "statistik": {},
+    }
+    if gefahren is None:
+        return cockpit
+
+    cockpit["prognosen"] = _prognosen(plan, gefahren, rest_tage, tempo)
+    if rest_tage >= 1:
+        cockpit["szenarien"] = _szenarien(
+            plan,
+            gefahren,
+            rest_tage,
+            [
+                (erg.get("erlaubt_pro_monat"), "genau im Rahmen"),
+                (erg.get("erlaubt_pro_monat_mit_freikm"), "mit Freikilometern"),
+                (erg.get("tempo_monat"), "dein Tempo"),
+            ],
+        )
+    # Wann sind die erlaubten Kilometer aufgebraucht?
+    if tempo_tag and tempo_tag > 0:
+        def _datum(rest: float) -> str | None:
+            if rest <= 0:
+                return None
+            return (jetzt + timedelta(days=rest / tempo_tag)).date().isoformat()
+
+        rest = plan.soll_gesamt - gefahren
+        ohne = _datum(rest)
+        mit = _datum(rest + plan.freikm)
+        cockpit["budget"] = {
+            "aufgebraucht": rest <= 0,
+            "datum": ohne,
+            "datum_mit_freikm": mit,
+            "monate_vor_ende": round((plan.ende - date.fromisoformat(ohne)).days / TAGE_MONAT, 1) if ohne else None,
+        }
+    # Kennzahlen aus den Monaten
+    vergangen = [m for m in monate if m["ist"] is not None and not m["laufend"] and not m["geschaetzt"] and m["tage"] >= 28]
+    km_jahr_jetzt = erg.get("vertrags_km_jahr") or 0
+    statistik: dict[str, Any] = {
+        "km_pro_tag_schnitt": round(gefahren / x, 1) if x >= 1 else None,
+        "abweichung_monate": round(erg["abweichung"] / (km_jahr_jetzt / 12), 1) if erg.get("abweichung") is not None and km_jahr_jetzt else None,
+        "monate_ueber_soll": sum(1 for m in vergangen if m["ist"] > m["soll"]),
+        "monate_unter_soll": sum(1 for m in vergangen if m["ist"] <= m["soll"]),
+    }
+    if vergangen:
+        hoch = max(vergangen, key=lambda m: m["ist"])
+        tief = min(vergangen, key=lambda m: m["ist"])
+        statistik["staerkster_monat"] = {"monat": hoch["monat"], "km": hoch["ist"]}
+        statistik["ruhigster_monat"] = {"monat": tief["monat"], "km": tief["ist"]}
+        statistik["schnitt_monat"] = _r(sum(m["ist"] for m in vergangen) / len(vergangen))
+    cockpit["statistik"] = statistik
+    return cockpit

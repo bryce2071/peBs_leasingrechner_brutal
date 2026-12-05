@@ -4,13 +4,12 @@ from __future__ import annotations
 
 DOMAIN = "pebs_leasingrechner"
 NAME = "peBs Leasingrechner"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 REPO = "https://github.com/bryce2071/pebs_leasingrechner_brutal"
 
-# Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
+# Karten (werden von der Integration ausgeliefert und auf allen Dashboards geladen)
 STATIC_URL = "/pebs_leasingrechner_dateien"
-KARTE_DATEI = "leasingrechner-karte.js"
-KARTE_URL = f"{STATIC_URL}/{KARTE_DATEI}"
+KARTEN_DATEIEN = ("leasingrechner-karte.js", "leasing-cockpit-karte.js")
 
 SPEICHER_VERSION = 1
 AKTUALISIERUNG_MINUTEN = 15

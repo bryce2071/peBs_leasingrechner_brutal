@@ -45,9 +45,11 @@ Wiederverwendbar: Jeder Leasingvertrag ist ein eigener Eintrag. Fürs nächste L
    Mehrkilometer-Satz, km-Paket, Einmalzahlung). Als *Angebot* eingetragen, wird es nur gegengerechnet; mit
    *Angebot annehmen* gilt es im Vertrag.
 
-## Karte
+## Karten
 
-Die Karte wird von der Integration automatisch geladen und steht in der Kartenauswahl als **peBs Leasingrechner**.
+Beide Karten werden von der Integration automatisch geladen und stehen in der Kartenauswahl.
+
+### peBs Leasingrechner – die kompakte Karte
 
 ```yaml
 type: custom:pebs-leasingrechner-karte
@@ -55,6 +57,30 @@ entity: sensor.leasing_mg_zs_ev_status
 # titel: Leasing MG
 # kompakt: true
 ```
+
+### peBs Leasing-Cockpit – alles auf einen Blick
+
+Große Karte mit sechs Tabs, vielen Diagrammen, Tabellen und Gegenüberstellungen:
+
+| Tab | Inhalt |
+|---|---|
+| **Übersicht** | Ringe für Laufzeit, Kilometer und Bezahltes, Kennzahlen-Kacheln, Soll/Ist/Prognose-Diagramm mit „zu viel gefahren“-Fläche, wann die erlaubten km aufgebraucht sind, Auffälligkeiten |
+| **Kilometer** | km pro Monat (über/unter dem Monatswert, geschätzte Monate schraffiert), kumulierte Abweichung, Kalenderjahre erlaubt/gefahren, Fahrtempo im Vergleich, Tabellen je Kalenderjahr, Vertragsjahr und Monat |
+| **Prognose** | Prognose-Basis per Klick umschalten, Tachostand am Ende je Basis, Prognosen im Vergleich, „Was wäre, wenn du ab jetzt … km pro Monat fährst?“ |
+| **Kosten** | Kacheln, wofür das Geld geht, Monatsraten (bezahlt/offen), Raten kumuliert, Erstvertrag gegen heutigen Vertrag |
+| **Vertrag** | Stammdaten, Laufzeitbalken mit Vertragsabschnitten und ursprünglichem Ende, Vertragswerte Erstvertrag/heute, Zeitachse, Angebote |
+| **Historie** | Listenansicht: der Erstvertrag und jede Änderung als eigene Zeile – geänderte Werte farbig mit dem Wert davor, Kosten pro Monat und Unterschied zum Stand davor; Angebote gestrichelt am Ende. Darunter die Details je Stand |
+
+```yaml
+type: custom:pebs-leasing-cockpit
+entity: sensor.leasing_mg_zs_ev_status
+# titel: Leasing MG
+# tab: uebersicht   # Start-Tab: uebersicht, kilometer, prognose, kosten, vertrag, historie
+# alles: true       # alle Bereiche untereinander statt Tabs
+```
+
+Die Diagramme werden in der echten Kartenbreite gezeichnet; auf dem Handy werden die Tabs zu Knöpfen, breite Tabellen
+blenden Nebenspalten aus und die Historie wird zur kompakten Liste.
 
 ## Entitäten (Beispiel „MG ZS EV“)
 
@@ -79,4 +105,6 @@ entity: sensor.leasing_mg_zs_ev_status
 
 ## Versionen
 
+- **1.1.0** – neue Karte **peBs Leasing-Cockpit** (Übersicht, Kilometer, Prognose, Kosten, Vertrag, Historie als
+  Listenansicht vom Erstvertrag über jede Änderung); Monate nach einer Datenlücke gelten als geschätzt; keine „-0,00 €“ mehr.
 - **1.0.0** – erste Version: Vertrag mit Änderungen und Angeboten, Prognose-Basis wählbar, Karte mit Soll/Ist-Diagramm.

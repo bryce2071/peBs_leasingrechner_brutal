@@ -10,7 +10,7 @@
  */
 
 const KARTE = "pebs-leasingrechner-karte";
-const KARTE_VERSION = "1.0.0";
+const KARTE_VERSION = "1.1.0";
 const TYP = "pebs_leasingrechner";
 
 const NF0 = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
