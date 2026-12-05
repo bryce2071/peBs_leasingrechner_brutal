@@ -8,12 +8,14 @@ Aufbau
 - Tachostand aus einem Sensor (z. B. ``sensor.mg_zs_ev_mileage``) oder von Hand; Verlauf aus der Langzeitstatistik.
 - Sensoren je Vertrag, ``binary_sensor`` „Nachzahlung droht“, ``select`` Prognose-Basis, ``number`` Kilometerstand.
 - Dienste ``pebs_leasingrechner.km_stand_setzen``, ``angebot_pruefen`` und ``neu_berechnen``.
-- Karte ``custom:pebs-leasingrechner-karte`` (wird automatisch geladen).
+- Karten ``custom:pebs-leasingrechner-karte`` und ``custom:pebs-leasing-cockpit`` – werden als Dashboard-Ressource
+  angemeldet und bei jedem Start auf den aktuellen Stand gebracht (im YAML-Modus über die Startseite geladen).
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import uuid
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.lovelace import LOVELACE_DATA, MODE_STORAGE
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import (
@@ -56,6 +59,8 @@ from .const import (
     STATIC_URL,
 )
 from .kern import LeasingKoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SELECT, Platform.NUMBER]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -162,7 +167,11 @@ def _pruefsumme(datei: Path) -> str:
 
 
 async def _karte_anmelden(hass: HomeAssistant) -> None:
-    """Karten ausliefern und auf allen Dashboards laden (Adressen mit Prüfsumme gegen alte Caches)."""
+    """Karten ausliefern und laden lassen (Adressen mit Prüfsumme gegen alte Caches).
+
+    Bevorzugt als Dashboard-Ressource: Die Liste fragt jedes Dashboard beim Öffnen frisch ab, auch wenn die Handy-App
+    noch eine zwischengespeicherte Startseite zeigt. Geht das nicht (Ressourcen im YAML-Modus), über die Startseite.
+    """
     merker: dict[str, Any] = hass.data.setdefault(DOMAIN, {})
     ordner = Path(__file__).parent / "frontend"
     if not merker.get("statisch"):
@@ -172,16 +181,69 @@ async def _karte_anmelden(hass: HomeAssistant) -> None:
         urls = []
         for datei in KARTEN_DATEIEN:
             stempel = await hass.async_add_executor_job(_pruefsumme, ordner / datei)
-            url = f"{STATIC_URL}/{datei}?v={stempel}"
-            frontend.add_extra_js_url(hass, url)
-            urls.append(url)
+            urls.append(f"{STATIC_URL}/{datei}?v={stempel}")
+        if not await _ressourcen_pflegen(hass, urls):
+            for url in urls:
+                frontend.add_extra_js_url(hass, url)
+            merker["startseite"] = urls
         merker["karten"] = urls
     merker["nutzer"] = merker.get("nutzer", 0) + 1
 
 
+async def _ressourcen_pflegen(hass: HomeAssistant, urls: list[str]) -> bool:
+    """Je Karte genau eine Dashboard-Ressource mit der aktuellen Adresse; False, wenn das nicht möglich ist."""
+    try:
+        lovelace = hass.data[LOVELACE_DATA]
+        if lovelace.resource_mode != MODE_STORAGE:
+            return False
+        ressourcen = lovelace.resources
+        await ressourcen.async_get_info()
+        vorhanden: dict[str, list[dict[str, Any]]] = {}
+        for item in ressourcen.async_items():
+            vorhanden.setdefault(item["url"].partition("?")[0], []).append(item)
+        for url in urls:
+            treffer = vorhanden.get(url.partition("?")[0], [])
+            if not treffer:
+                await ressourcen.async_create_item({"res_type": "module", "url": url})
+                continue
+            erster, *doppelt = treffer
+            if erster["url"] != url or erster.get("type") != "module":
+                await ressourcen.async_update_item(erster["id"], {"res_type": "module", "url": url})
+            for item in doppelt:
+                await ressourcen.async_delete_item(item["id"])
+    except Exception:
+        # Die Karten sollen nie an der Ressourcen-Verwaltung scheitern – dann eben über die Startseite.
+        _LOGGER.warning("Dashboard-Ressourcen nicht gepflegt, Karten werden über die Startseite geladen", exc_info=True)
+        return False
+    return True
+
+
+async def _ressourcen_entfernen(hass: HomeAssistant) -> None:
+    try:
+        lovelace = hass.data[LOVELACE_DATA]
+        if lovelace.resource_mode != MODE_STORAGE:
+            return
+        ressourcen = lovelace.resources
+        await ressourcen.async_get_info()
+        pfade = {f"{STATIC_URL}/{datei}" for datei in KARTEN_DATEIEN}
+        for item in list(ressourcen.async_items()):
+            if item["url"].partition("?")[0] in pfade:
+                await ressourcen.async_delete_item(item["id"])
+    except Exception:
+        _LOGGER.warning("Dashboard-Ressourcen des Leasingrechners nicht entfernt", exc_info=True)
+
+
 def _karte_abmelden(hass: HomeAssistant) -> None:
+    """Beim Entladen nur die Startseiten-Variante abmelden; Ressourcen bleiben (z. B. beim Neuladen)."""
     merker: dict[str, Any] = hass.data.setdefault(DOMAIN, {})
     merker["nutzer"] = max(merker.get("nutzer", 1) - 1, 0)
     if merker["nutzer"] == 0:
-        for url in merker.pop("karten", []):
+        merker.pop("karten", None)
+        for url in merker.pop("startseite", []):
             frontend.remove_extra_js_url(hass, url)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: LeasingConfigEntry) -> None:
+    """Wird der letzte Leasingvertrag gelöscht, auch die Dashboard-Ressourcen der Karten austragen."""
+    if not [e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id != entry.entry_id]:
+        await _ressourcen_entfernen(hass)

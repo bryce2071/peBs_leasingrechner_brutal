@@ -47,7 +47,8 @@ Wiederverwendbar: Jeder Leasingvertrag ist ein eigener Eintrag. Fürs nächste L
 
 ## Karten
 
-Beide Karten werden von der Integration automatisch geladen und stehen in der Kartenauswahl.
+Beide Karten werden von der Integration automatisch als Dashboard-Ressource angemeldet (im YAML-Modus über die
+Startseite geladen) und stehen in der Kartenauswahl.
 
 ### peBs Leasingrechner – die kompakte Karte
 
@@ -106,5 +107,7 @@ blenden Nebenspalten aus und die Historie wird zur kompakten Liste.
 ## Versionen
 
 - **1.1.0** – neue Karte **peBs Leasing-Cockpit** (Übersicht, Kilometer, Prognose, Kosten, Vertrag, Historie als
-  Listenansicht vom Erstvertrag über jede Änderung); Monate nach einer Datenlücke gelten als geschätzt; keine „-0,00 €“ mehr.
+  Listenansicht vom Erstvertrag über jede Änderung); die Karten werden als Dashboard-Ressource angemeldet und bei jedem
+  Start aktuell gehalten (so findet auch die Handy-App neue Karten ohne Cache-Leeren); Monate nach einer Datenlücke gelten
+  als geschätzt; keine „-0,00 €“ mehr.
 - **1.0.0** – erste Version: Vertrag mit Änderungen und Angeboten, Prognose-Basis wählbar, Karte mit Soll/Ist-Diagramm.

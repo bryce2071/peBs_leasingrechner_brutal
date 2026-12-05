@@ -9,8 +9,9 @@
   ],
   "config_flow": true,
   "dependencies": [
+    "frontend",
     "http",
-    "frontend"
+    "lovelace"
   ],
   "documentation": "https://github.com/bryce2071/pebs_leasingrechner_brutal",
   "integration_type": "service",
