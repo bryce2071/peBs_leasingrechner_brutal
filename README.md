@@ -111,3 +111,14 @@ blenden Nebenspalten aus und die Historie wird zur kompakten Liste.
   Start aktuell gehalten (so findet auch die Handy-App neue Karten ohne Cache-Leeren); Monate nach einer Datenlücke gelten
   als geschätzt; keine „-0,00 €“ mehr.
 - **1.0.0** – erste Version: Vertrag mit Änderungen und Angeboten, Prognose-Basis wählbar, Karte mit Soll/Ist-Diagramm.
+
+## Lizenz
+
+MIT – siehe [LICENSE](LICENSE).
+
+## Haftungsausschluss
+
+Privates Hobbyprojekt – kostenlos und ohne Gewähr. Die Nutzung erfolgt auf eigene Gefahr; prüfe Ergebnisse und
+Einstellungen selbst, bevor du dich darauf verlässt.
+
+*Private hobby project, provided free of charge and without any warranty – use at your own risk.*
