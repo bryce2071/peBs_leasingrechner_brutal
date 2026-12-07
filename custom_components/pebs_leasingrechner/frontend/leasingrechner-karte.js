@@ -10,7 +10,7 @@
  */
 
 const KARTE = "pebs-leasingrechner-karte";
-const KARTE_VERSION = "1.2.2";
+const KARTE_VERSION = "1.3.0";
 const TYP = "pebs_leasingrechner";
 
 const NF0 = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
@@ -131,6 +131,7 @@ class PebsLeasingrechnerKarte extends HTMLElement {
       ${k ? "" : this._kosten(d)}
       ${k ? "" : this._angebote(d)}
       ${k ? "" : this._zeitleiste(d)}
+      ${k ? "" : this._hilfeAllgemein(d)}
     </ha-card>`;
     this.shadowRoot.querySelectorAll("button[data-basis]").forEach((b) =>
       b.addEventListener("click", (ev) => {
@@ -138,6 +139,34 @@ class PebsLeasingrechnerKarte extends HTMLElement {
         this._basisWaehlen(b.dataset.basis);
       })
     );
+  }
+
+  /* Zugeklappte Erklärung; ob offen oder zu, bleibt beim Neuzeichnen erhalten. Leere Punkte (false, "") fallen weg. */
+  _hilfe(key, titel, punkte, nachsatz = "") {
+    if (!this._hilfeOffen) {
+      this._hilfeOffen = new Set();
+      const wurzel = this.shadowRoot || this;
+      // Der Klick merkt den neuen Zustand sofort (falls gleich neu gezeichnet wird), „toggle“ gleicht danach ab.
+      wurzel.addEventListener("click", (ev) => {
+        const el = ev.target.closest?.("summary")?.parentElement;
+        if (el?.dataset?.hilfe) { if (el.open) this._hilfeOffen.delete(el.dataset.hilfe); else this._hilfeOffen.add(el.dataset.hilfe); }
+      }, true);
+      wurzel.addEventListener("toggle", (ev) => {
+        const el = ev.target;
+        if (el?.dataset?.hilfe) { if (el.open) this._hilfeOffen.add(el.dataset.hilfe); else this._hilfeOffen.delete(el.dataset.hilfe); }
+      }, true);
+    }
+    return `<details class="pebs-hilfe" data-hilfe="${key}"${this._hilfeOffen.has(key) ? " open" : ""}><summary><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>${titel}</span><ha-icon class="pebs-hilfe-pfeil" icon="mdi:chevron-down"></ha-icon></summary><div class="pebs-hilfe-text"><ul>${punkte.filter(Boolean).map((p) => `<li>${p}</li>`).join("")}</ul>${nachsatz ? `<p>${nachsatz}</p>` : ""}</div></details>`;
+  }
+
+  _hilfeAllgemein(d) {
+    return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "Die erlaubten Kilometer laufen <b>tagesgenau</b> auf: km pro Jahr ÷ 365,25 je Tag. Eine Vertragsänderung gilt ab ihrem Datum – die Zeit davor behält ihre bisherigen km pro Jahr.",
+      "Der Tachostand kommt aus dem Kilometer-Sensor des Autos; Aussetzer wie 0 km oder Rücksprünge werden übergangen.",
+      "Die Prognose rechnet mit deinem bisherigen Tempo – die Basis (letzte 30, 90 oder 365 Tage, seit Vertragsbeginn oder seit der letzten Änderung) schaltest du per Tipp um.",
+      "Vertragsänderungen und Angebote trägst du unter Einstellungen → Geräte &amp; Dienste → peBs Leasingrechner → Konfigurieren ein. Ein Angebot wird nur gegengerechnet, bis du es annimmst.",
+      "Alle Diagramme, Tabellen und den Abgleich mit dem Konto zeigt die Karte „peBs Leasing-Cockpit“.",
+    ]);
   }
 
   _kopf(d) {
@@ -383,6 +412,15 @@ class PebsLeasingrechnerKarte extends HTMLElement {
 
 const STIL = `<style>
   :host { display: block; }
+  details.pebs-hilfe { border: 1px dashed var(--divider-color); border-radius: 10px; padding: 6px 10px; }
+  details.pebs-hilfe > summary { cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: center; color: var(--primary-color); font-size: .9em; font-weight: 500; }
+  details.pebs-hilfe > summary::-webkit-details-marker { display: none; }
+  details.pebs-hilfe > summary ha-icon { --mdc-icon-size: 18px; flex: none; }
+  details.pebs-hilfe .pebs-hilfe-pfeil { margin-left: auto; transition: transform .2s; }
+  details.pebs-hilfe[open] .pebs-hilfe-pfeil { transform: rotate(180deg); }
+  .pebs-hilfe-text { font-size: .88em; line-height: 1.45; padding-top: 6px; color: var(--primary-text-color); }
+  .pebs-hilfe-text ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+  .pebs-hilfe-text b { font-weight: 600; }
   ha-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
   .leer { padding: 8px; color: var(--secondary-text-color); }
   .kopf { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }

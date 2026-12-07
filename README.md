@@ -122,6 +122,8 @@ Auffälligkeiten auch in der Übersicht. Gespeichert wird davon nichts.
 
 ## Versionen
 
+- **1.3.0** – zugeklappte Erklärungen in beiden Karten: „Wichtig zu wissen“ (Rechenweise, Tachostand, Änderungen und
+  Angebote, Kontoabgleich) und im Cockpit je Tab „So funktioniert's“.
 - **1.2.0** – Abgleich mit dem Konto (peBs Kontoauszüge): Raten laut Konto gegen laut Vertrag, doppelte, fehlende und
   abweichende Abbuchungen, neuer Sensor „Bezahlt laut Konto“; Releases entstehen jetzt automatisch beim Push.
 - **1.1.0** – neue Karte **peBs Leasing-Cockpit** (Übersicht, Kilometer, Prognose, Kosten, Vertrag, Historie als

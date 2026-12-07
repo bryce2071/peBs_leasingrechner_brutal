@@ -10,7 +10,7 @@
  */
 
 const KARTE = "pebs-leasing-cockpit";
-const KARTE_VERSION = "1.2.2";
+const KARTE_VERSION = "1.3.0";
 const TYP = "pebs_leasingrechner";
 const TAG_MS = 86400000;
 const SCHMAL = 560; // ab dieser Kartenbreite (px) abwärts: Handy-Layout
@@ -238,15 +238,15 @@ class PebsLeasingCockpit extends HTMLElement {
     };
     const alles = this._config.alles;
     const inhalt = alles
-      ? TABS.map(([k, n]) => `<div class="abschnitt-titel">${n}</div>${bereiche[k]()}`).join("")
-      : (bereiche[this._tab] || bereiche.uebersicht)();
+      ? TABS.map(([k, n]) => `<div class="abschnitt-titel">${n}</div>${this._hilfeTab(k, d)}${bereiche[k]()}`).join("")
+      : this._hilfeTab(bereiche[this._tab] ? this._tab : "uebersicht", d) + (bereiche[this._tab] || bereiche.uebersicht)();
     const tabs = alles
       ? ""
       : `<div class="tabs" role="tablist">${TABS.map(
           ([k, n]) =>
             `<button role="tab" class="tab ${k === this._tab ? "aktiv" : ""}" data-tab="${k}" aria-selected="${k === this._tab}">${n}</button>`
         ).join("")}</div>`;
-    this.shadowRoot.innerHTML = `${STIL}<ha-card class="${schmal ? "schmal" : ""}">${this._kopf(d)}${tabs}<div class="inhalt">${inhalt}</div></ha-card>`;
+    this.shadowRoot.innerHTML = `${STIL}<ha-card class="${schmal ? "schmal" : ""}">${this._kopf(d)}${this._hilfeAllgemein(d)}${tabs}<div class="inhalt">${inhalt}</div></ha-card>`;
     this.shadowRoot.querySelectorAll("[data-tab]").forEach((b) =>
       b.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -268,6 +268,76 @@ class PebsLeasingCockpit extends HTMLElement {
         this._zeichnen();
       })
     );
+  }
+
+  // ---------------------------------------------------------------------------------------------- Erklärungen
+
+  /* Zugeklappte Erklärung; ob offen oder zu, bleibt beim Neuzeichnen erhalten. Leere Punkte (false, "") fallen weg. */
+  _hilfe(key, titel, punkte, nachsatz = "") {
+    if (!this._hilfeOffen) {
+      this._hilfeOffen = new Set();
+      const wurzel = this.shadowRoot || this;
+      // Der Klick merkt den neuen Zustand sofort (falls gleich neu gezeichnet wird), „toggle“ gleicht danach ab.
+      wurzel.addEventListener("click", (ev) => {
+        const el = ev.target.closest?.("summary")?.parentElement;
+        if (el?.dataset?.hilfe) { if (el.open) this._hilfeOffen.delete(el.dataset.hilfe); else this._hilfeOffen.add(el.dataset.hilfe); }
+      }, true);
+      wurzel.addEventListener("toggle", (ev) => {
+        const el = ev.target;
+        if (el?.dataset?.hilfe) { if (el.open) this._hilfeOffen.add(el.dataset.hilfe); else this._hilfeOffen.delete(el.dataset.hilfe); }
+      }, true);
+    }
+    return `<details class="pebs-hilfe" data-hilfe="${key}"${this._hilfeOffen.has(key) ? " open" : ""}><summary><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>${titel}</span><ha-icon class="pebs-hilfe-pfeil" icon="mdi:chevron-down"></ha-icon></summary><div class="pebs-hilfe-text"><ul>${punkte.filter(Boolean).map((p) => `<li>${p}</li>`).join("")}</ul>${nachsatz ? `<p>${nachsatz}</p>` : ""}</div></details>`;
+  }
+
+  _hilfeAllgemein(d) {
+    return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "Die erlaubten Kilometer laufen <b>tagesgenau</b> auf: km pro Jahr ÷ 365,25 je Tag. Eine Vertragsänderung gilt ab ihrem Datum – die Zeit davor behält ihre bisherigen km pro Jahr. Nennt der Leasinggeber eine Gesamtlaufleistung, richtet sich die Soll-Kurve danach.",
+      "Die Raten zählen wie beim Leasinggeber: Kalendermonate, erster und letzter Monat anteilig, fällig am Monatsersten.",
+      "Der Tachostand kommt aus dem Kilometer-Sensor des Autos, der Verlauf aus der Langzeitstatistik von Home Assistant. Aussetzer wie 0 km, Rücksprünge oder unmögliche Sprünge werden übergangen; Monate nach einer Datenlücke gelten als geschätzt.",
+      d.freikm ? `Freikilometer (${esc(km(d.freikm))}) zählen als ${d.freikm_art === "freigrenze" ? "Freigrenze: Wird sie überschritten, zählt jeder Mehrkilometer" : "Freibetrag: Berechnet werden nur die Kilometer über der Toleranz"}.` : "",
+      "Vertragsänderungen und Angebote trägst du unter Einstellungen → Geräte &amp; Dienste → peBs Leasingrechner → Konfigurieren ein – nur, was sich ändert. Ein Angebot wird nur gegengerechnet, bis du es annimmst.",
+      d.konto?.verfuegbar ? `Mit peBs Kontoauszüge werden die Abbuchungen${d.leasinggeber ? ` von ${esc(d.leasinggeber)}` : ""} stündlich mit den Raten laut Vertrag verglichen (Tab Kosten); gespeichert wird davon nichts.` : "",
+    ]);
+  }
+
+  _hilfeTab(tab, d) {
+    const titel = "So funktioniert's";
+    const texte = {
+      uebersicht: [
+        "Die Ringe zeigen, wie viel der Laufzeit vorbei ist, wie viele der erlaubten Kilometer gefahren und wie viel bezahlt ist.",
+        "„Im Plan“, „Über Plan“ oder „Unter Plan“ vergleicht den Tachostand mit dem bis heute erlaubten Stand.",
+        "Im Diagramm: Soll-Kurve, gefahrene Kilometer und Prognose. Rot gefüllt ist, was zu viel gefahren wurde, grün, was weniger.",
+        `Wann die erlaubten Kilometer aufgebraucht sind, rechnet die Karte mit deinem Tempo nach der gewählten Prognose-Basis${d.basis_name ? ` (zurzeit ${esc(d.basis_name)})` : ""}.`,
+      ],
+      kilometer: [
+        "Kilometer je Monat gegen den Monatswert laut Vertrag; der laufende Monat ist markiert, geschätzte Monate (Datenlücke) sind schraffiert.",
+        "Die kumulierte Abweichung zeigt, wie weit du insgesamt über oder unter dem Soll liegst.",
+        "Darunter Kalenderjahre (erlaubt und gefahren), das Fahrtempo im Vergleich und Tabellen je Kalenderjahr, Vertragsjahr und Monat.",
+      ],
+      prognose: [
+        "Die Prognose-Basis schaltest du per Tipp um: Tempo der letzten 30, 90 oder 365 Tage, seit Vertragsbeginn oder seit der letzten Vertragsänderung. Sie gilt auch für die Sensoren.",
+        "Je Basis stehen Tachostand, Mehr- oder Minderkilometer und die Abrechnung in Euro am Vertragsende.",
+        "„Was wäre, wenn du ab jetzt … km pro Monat fährst?“ rechnet mehrere Monatswerte bis zum Vertragsende durch.",
+        d.freikm ? "Freikilometer und eine Obergrenze für erstattete Minderkilometer sind in der Abrechnung schon berücksichtigt." : "",
+      ],
+      kosten: [
+        "Die Kacheln zeigen aktuelle Rate, bisher bezahlt, noch offen und die Gesamtkosten samt Prognose der Kilometer-Abrechnung – auch je Monat und je Kilometer.",
+        "„Wofür das Geld geht“ teilt in bezahlte und offene Raten, Sonderzahlung und Einmaliges sowie die Kilometer-Abrechnung laut Prognose (oder eine Erstattung); dazu die Monatsraten und der Erstvertrag gegen den heutigen Vertrag.",
+        "<b>Abgleich mit dem Konto</b> (mit peBs Kontoauszüge): bezahlt laut Konto gegen fällig laut Vertrag. Auffällig sind doppelte Abbuchungen (mit der Frist für die Rückgabe der Lastschrift), fehlende Raten, mehr oder weniger abgebucht und „Seit … wird eine andere Rate abgebucht“ – dann eine Vertragsänderung eintragen.",
+      ],
+      vertrag: [
+        "Stammdaten des Vertrags und ein Laufzeitbalken mit allen Vertragsabschnitten und dem ursprünglichen Ende.",
+        "Vertragswerte des Erstvertrags neben den heutigen und eine Zeitachse aller Änderungen.",
+        "Eingetragene Angebote werden gegengerechnet: was sich mit und ohne Angebot ändert.",
+      ],
+      historie: [
+        "Der Erstvertrag und jede Änderung stehen als eigene Zeile. Geänderte Werte sind farbig, mit dem Wert davor.",
+        "Je Stand siehst du die Kosten pro Monat und den Unterschied zum Stand davor. Angebote stehen gestrichelt am Ende.",
+        "Darunter folgen die Details je Stand.",
+      ],
+    };
+    return this._hilfe(`tab:${tab}`, titel, texte[tab] || texte.uebersicht);
   }
 
   // ---------------------------------------------------------------------------------------------- Kopf
@@ -1437,6 +1507,16 @@ const STIL = `<style>
   .kosten-zeile { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.82em; color: var(--secondary-text-color); }
   .kosten-zeile b { color: var(--primary-text-color); } .kosten-zeile b.rot { color: var(--rot); } .kosten-zeile b.gruen { color: var(--gruen); }
   .notiz { font-size: 0.8em; color: var(--secondary-text-color); font-style: italic; line-height: 1.35; }
+  details.pebs-hilfe { border: 1px dashed var(--divider-color); border-radius: 10px; padding: 6px 10px; }
+  details.pebs-hilfe > summary { cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: center; color: var(--primary-color); font-size: .9em; font-weight: 500; }
+  details.pebs-hilfe > summary::-webkit-details-marker { display: none; }
+  details.pebs-hilfe > summary ha-icon { --mdc-icon-size: 18px; flex: none; }
+  details.pebs-hilfe .pebs-hilfe-pfeil { margin-left: auto; transition: transform .2s; }
+  details.pebs-hilfe[open] .pebs-hilfe-pfeil { transform: rotate(180deg); }
+  .pebs-hilfe-text { font-size: .88em; line-height: 1.45; padding-top: 6px; color: var(--primary-text-color); }
+  .pebs-hilfe-text ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+  .pebs-hilfe-text p { margin: 6px 0 0; }
+  .pebs-hilfe-text b { font-weight: 600; }
 </style>`;
 
 if (!customElements.get(KARTE)) {
