@@ -116,6 +116,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def _neu_berechnen(call: ServiceCall) -> ServiceResponse:
         koordinator = _koordinator(hass, call.data.get(FELD_EINTRAG))
         await koordinator.async_statistik_laden()
+        await koordinator.async_konto_laden()
         await koordinator.async_refresh()
         daten = koordinator.data or {}
         return {"status": daten.get("status"), "empfehlung": daten.get("empfehlung")}

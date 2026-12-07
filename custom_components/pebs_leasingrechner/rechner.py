@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import bisect
 import calendar
+import re
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from itertools import pairwise
@@ -1313,3 +1314,197 @@ def _cockpit(
         statistik["schnitt_monat"] = _r(sum(m["ist"] for m in vergangen) / len(vergangen))
     cockpit["statistik"] = statistik
     return cockpit
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Abgleich mit dem Konto (Abbuchungen aus „peBs Kontoauszüge“)
+# ---------------------------------------------------------------------------------------------------------------------
+
+_KONTO_FUELL = {"gmbh", "ag", "se", "kg", "co", "mbh", "deutschland", "germany", "bank", "leasing", "financial",
+                "services", "service", "finance", "automotive", "fleet", "die", "der", "und", "the", "europe", "eu"}
+_MONATSNAMEN = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+                "November", "Dezember")
+KONTO_KARENZ_TAGE = 20  # so lange nach Monatsbeginn darf die Abbuchung auf sich warten lassen
+
+
+def konto_text(s: Any) -> str:
+    t = str(s or "").lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        t = t.replace(a, b)
+    return t
+
+
+def konto_suchwort(leasinggeber: str | None) -> str | None:
+    """Suchwort für die Abbuchungen: erstes aussagekräftiges Wort des Leasinggebers („Arval Deutschland GmbH“ → arval)."""
+    for wort in re.split(r"[^a-z0-9]+", konto_text(leasinggeber)):
+        if len(wort) >= 3 and wort not in _KONTO_FUELL and not wort.isdigit():
+            return wort
+    return None
+
+
+def _monat_lang(m: date) -> str:
+    return f"{_MONATSNAMEN[m.month - 1]} {m.year}"
+
+
+def konto_abgleich(
+    v: Vertrag,
+    buchungen: list[dict[str, Any]],
+    heute: date,
+    konto_von: date | None = None,
+    konto_bis: date | None = None,
+    suchwort: str | None = None,
+) -> dict[str, Any]:
+    """Abbuchungen des Leasinggebers laut Kontoauszug gegen die Raten laut Vertrag.
+
+    Je Kalendermonat wird die Rate laut Vertrag mit den Abbuchungen dieses Monats verglichen. Auffällig ist ein Monat
+    erst, wenn sich die Abweichung nicht mit dem Vor- oder Folgemonat ausgleicht (Leasinggeber buchen den ersten
+    Teilmonat oft mit dem zweiten ab und holen eine Ratenänderung im Folgemonat nach). Eine Gutschrift mit dem Betrag
+    einer früheren Abbuchung (bis 90 Tage) hebt diese auf, z. B. eine zurückgezahlte doppelte Abbuchung.
+    """
+    plan = plan_erstellen(v)
+    stand = min(konto_bis or heute, heute)
+    roh: list[dict[str, Any]] = []
+    for b in buchungen:
+        d = datum(b.get("datum"))
+        betrag = _zahl(b.get("betrag"))
+        if d is None or not betrag:
+            continue
+        roh.append({"datum": d, "betrag": round(betrag, 2), "zweck": str(b.get("zweck") or "").strip()[:60],
+                    "konto": str(b.get("konto") or "")})
+    roh.sort(key=lambda x: x["datum"])
+    abbuchungen = [x for x in roh if x["betrag"] < 0]
+    erstattet: list[dict[str, Any]] = []
+    gutschriften: list[dict[str, Any]] = []
+    for g in (x for x in roh if x["betrag"] > 0):
+        treffer = next((a for a in reversed(abbuchungen) if not a.get("weg") and abs(a["betrag"] + g["betrag"]) <= 0.01
+                        and timedelta(0) <= g["datum"] - a["datum"] <= timedelta(days=90)), None)
+        if treffer:
+            treffer["weg"] = True
+            erstattet.append({"abgebucht": treffer["datum"].isoformat(), "zurueck": g["datum"].isoformat(),
+                              "betrag": g["betrag"]})
+        else:
+            gutschriften.append({"datum": g["datum"].isoformat(), "betrag": g["betrag"], "zweck": g["zweck"]})
+    abbuchungen = [a for a in abbuchungen if not a.get("weg")]
+
+    erster = date(konto_von.year, konto_von.month, 1) if konto_von else None
+    monate: list[dict[str, Any]] = []
+    im_vertrag: set[int] = set()
+    for faellig, monat, soll in plan.monatsabrechnung():
+        if faellig > stand:
+            break
+        if erster and monat < erster:
+            continue
+        treffer = [i for i, a in enumerate(abbuchungen) if (a["datum"].year, a["datum"].month) == (monat.year, monat.month)]
+        im_vertrag.update(treffer)
+        liste = [abbuchungen[i] for i in treffer]
+        ist = round(-sum(a["betrag"] for a in liste), 2)
+        monate.append({
+            "monat": monat.isoformat()[:7], "faellig": faellig.isoformat(), "soll": round(soll, 2), "ist": ist,
+            "anzahl": len(liste), "diff": round(ist - soll, 2),
+            "buchungen": [[a["datum"].isoformat(), round(-a["betrag"], 2)] for a in liste],
+            "vollstaendig": stand >= monat + timedelta(days=KONTO_KARENZ_TAGE) or ist >= soll - 0.01,
+            "art": "ok",
+        })
+
+    def toleranz(m: dict[str, Any]) -> float:
+        return max(2.0, m["soll"] * 0.03)
+
+    for i, m in enumerate(monate):
+        if not m["vollstaendig"]:
+            m["art"] = "offen" if m["anzahl"] == 0 else "ok"
+            continue
+        if abs(m["diff"]) <= toleranz(m):
+            continue
+        vorher = monate[i - 1] if i else None
+        nachher = monate[i + 1] if i + 1 < len(monate) else None
+        if vorher and abs(vorher["diff"] + m["diff"]) <= toleranz(m):
+            m["art"] = "ausgleich"
+            continue
+        if nachher and nachher["vollstaendig"] and abs(m["diff"] + nachher["diff"]) <= toleranz(m):
+            m["art"] = "ausgleich"
+            continue
+        betraege = [b for _, b in m["buchungen"]]
+        if len(betraege) >= 2 and len(set(betraege)) < len(betraege) and m["diff"] > 0:
+            m["art"] = "doppelt"
+        elif m["anzahl"] == 0:
+            m["art"] = "fehlt"
+        else:
+            m["art"] = "mehr" if m["diff"] > 0 else "weniger"
+
+    auffaellig: list[dict[str, Any]] = []
+    # gleiche Abweichung in den letzten Monaten = Rate im Vertrag stimmt nicht (statt einer Meldung je Monat)
+    rest = [m for m in monate if m["vollstaendig"]]
+    serie: list[dict[str, Any]] = []
+    for m in reversed(rest):
+        if m["art"] in ("mehr", "weniger") and m["anzahl"] == 1 and (not serie or abs(m["ist"] - serie[0]["ist"]) <= 0.01):
+            serie.insert(0, m)
+        else:
+            break
+    if len(serie) >= 2:
+        for m in serie:
+            m["art"] = "rate"
+        auffaellig.append({
+            "art": "rate", "monat": serie[0]["monat"], "wichtig": False, "betrag": serie[-1]["ist"], "soll": serie[-1]["soll"],
+            "text": f"Seit {_monat_lang(date.fromisoformat(serie[0]['monat'] + '-01'))} werden {eur_text(serie[-1]['ist'])} "
+                    f"abgebucht, laut Vertrag sind es {eur_text(serie[-1]['soll'])} – Vertragsänderung eintragen?",
+        })
+    for m in monate:
+        name = _monat_lang(date.fromisoformat(m["monat"] + "-01"))
+        if m["art"] == "doppelt":
+            gesehen: dict[float, str] = {}
+            doppel = None
+            for d, b in m["buchungen"]:
+                if b in gesehen:
+                    doppel = (gesehen[b], d, b)
+                    break
+                gesehen[b] = d
+            erst, zweit, betrag = doppel or (m["buchungen"][0][0], m["buchungen"][-1][0], m["diff"])
+            frist = date.fromisoformat(zweit) + timedelta(days=56)
+            rueckgabe = (f" Eine SEPA-Lastschrift lässt sich bis {datum_text(frist)} über die Bank zurückgeben."
+                         if frist >= heute else "")
+            auffaellig.append({
+                "art": "doppelt", "monat": m["monat"], "wichtig": True, "betrag": betrag, "frist": frist.isoformat(),
+                "text": f"{name}: {eur_text(betrag)} doppelt abgebucht ({datum_text(date.fromisoformat(erst))} und "
+                        f"{datum_text(date.fromisoformat(zweit))}), keine Erstattung gefunden – beim Leasinggeber "
+                        f"nachfragen.{rueckgabe}",
+            })
+        elif m["art"] == "fehlt":
+            auffaellig.append({"art": "fehlt", "monat": m["monat"], "wichtig": True, "betrag": m["soll"],
+                               "text": f"{name}: keine Abbuchung gefunden (Rate {eur_text(m['soll'])}) – bezahlt? "
+                                       "Sonst droht eine Mahnung."})
+        elif m["art"] in ("mehr", "weniger"):
+            auffaellig.append({"art": m["art"], "monat": m["monat"], "wichtig": m["art"] == "mehr", "betrag": m["diff"],
+                               "text": f"{name}: {eur_text(m['ist'])} abgebucht statt {eur_text(m['soll'])} "
+                                       f"({'+' if m['diff'] > 0 else '−'}{eur_text(abs(m['diff']))}) – Gebühr, "
+                                       "Nachberechnung oder Vertragsänderung?"})
+    sonstige = [{"datum": a["datum"].isoformat(), "betrag": round(-a["betrag"], 2), "zweck": a["zweck"]}
+                for i, a in enumerate(abbuchungen) if i not in im_vertrag and a["datum"] <= stand]
+    for s in sonstige:
+        zweck = f" („{s['zweck']}“)" if s["zweck"] else ""
+        auffaellig.append({"art": "sonstige", "monat": s["datum"][:7], "wichtig": False, "betrag": s["betrag"],
+                           "text": f"Abbuchung außerhalb der Vertragsmonate: {datum_text(date.fromisoformat(s['datum']))} "
+                                   f"{eur_text(s['betrag'])}{zweck}."})
+    summe_soll = round(sum(m["soll"] for m in monate), 2)
+    summe_ist = round(sum(m["ist"] for m in monate) - sum(g["betrag"] for g in gutschriften
+                                                           if not erster or g["datum"] >= erster.isoformat()), 2)
+    letzte = abbuchungen[-1] if abbuchungen else None
+    return {
+        "verfuegbar": True,
+        "suchwort": suchwort,
+        "stand": stand.isoformat(),
+        "von": monate[0]["monat"] if monate else None,
+        "monate": monate[-60:],
+        "raten": len(monate),
+        "raten_bezahlt": sum(1 for m in monate if m["art"] not in ("fehlt", "offen")),
+        "abbuchungen": len(abbuchungen),
+        "summe_soll": summe_soll,
+        "summe_ist": summe_ist,
+        "differenz": round(summe_ist - summe_soll, 2),
+        "toleranz": round(max(2.0, 0.005 * summe_soll), 2),
+        "letzte": {"datum": letzte["datum"].isoformat(), "betrag": round(-letzte["betrag"], 2)} if letzte else None,
+        "erstattet": erstattet,
+        "gutschriften": gutschriften,
+        "sonstige": sonstige,
+        "auffaellig": auffaellig,
+    }
+

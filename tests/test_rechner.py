@@ -283,3 +283,48 @@ def test_vertragshistorie_listenansicht():
     assert set(aend["geaendert"]) == {"ende", "laufzeit_monate", "km_jahr", "soll_gesamt", "rate", "mehrkm_satz"}
     assert aend["vorher"]["rate"] == 325.66
     assert ang["werte"]["rate"] == 399.0 and "km_jahr" in ang["geaendert"] and ang["vorher"]["rate"] == 363.24
+
+
+# ------------------------------------------------------------------------------------------- Abgleich mit dem Konto
+
+MUSTER = {"fahrzeug": "Musterauto", "leasinggeber": "Muster Leasing GmbH", "beginn": "2025-01-15", "laufzeit_monate": 36,
+          "km_jahr": 10000, "rate": 300.0}
+
+
+def _abbuchungen(liste):
+    return [{"datum": d, "betrag": -b, "zweck": "Rate", "konto": "Giro Muster"} for d, b in liste]
+
+
+def test_konto_suchwort():
+    assert rechner.konto_suchwort("Muster Leasing GmbH") == "muster"
+    assert rechner.konto_suchwort("Arval Deutschland GmbH") == "arval"
+    assert rechner.konto_suchwort("Leasing GmbH") is None
+    assert rechner.konto_suchwort(None) is None
+
+
+def test_konto_abgleich():
+    """Erster Teilmonat mit dem zweiten abgebucht, eine Rate fehlt, eine doppelt (eine davon erstattet)."""
+    v = rechner.vertrag_aus_einstellungen(MUSTER)
+    raten = [("2025-02-05", 300.0 * 17 / 31 + 300.0)]  # Januar anteilig zusammen mit Februar
+    raten += [(f"2025-{m:02d}-05", 300.0) for m in range(3, 13) if m != 6]  # Juni fehlt
+    raten += [("2025-08-20", 300.0)]  # August doppelt …
+    buchungen = _abbuchungen(raten) + [{"datum": "2025-09-02", "betrag": 300.0, "zweck": "Erstattung"}]  # … und zurück
+    buchungen += _abbuchungen([("2025-11-20", 300.0)])  # November doppelt, nicht zurück
+    erg = rechner.konto_abgleich(v, buchungen, date(2025, 12, 28), date(2024, 1, 1), date(2025, 12, 28), "muster")
+    arten = {m["monat"]: m["art"] for m in erg["monate"] if m["art"] != "ok"}
+    assert arten == {"2025-01": "ausgleich", "2025-02": "ausgleich", "2025-06": "fehlt", "2025-11": "doppelt"}
+    assert [a["art"] for a in erg["auffaellig"]] == ["fehlt", "doppelt"]
+    assert erg["erstattet"] == [{"abgebucht": "2025-08-20", "zurueck": "2025-09-02", "betrag": 300.0}]
+    assert erg["raten"] == 12 and erg["raten_bezahlt"] == 11
+    assert erg["differenz"] == pytest.approx(0.0, abs=0.02)  # fehlende und doppelte Rate heben sich auf
+    doppelt = erg["auffaellig"][1]
+    assert doppelt["frist"] == "2026-01-15" and "15.01.2026" in doppelt["text"]
+
+
+def test_konto_abgleich_falsche_rate_und_offener_monat():
+    """Wird dauerhaft mehr abgebucht, kommt ein Hinweis statt einer Meldung je Monat; der laufende Monat ist offen."""
+    v = rechner.vertrag_aus_einstellungen({**MUSTER, "beginn": "2025-01-01"})
+    raten = [(f"2025-{m:02d}-05", 300.0) for m in range(1, 7)] + [(f"2025-{m:02d}-05", 312.5) for m in range(7, 12)]
+    erg = rechner.konto_abgleich(v, _abbuchungen(raten), date(2025, 12, 3), None, date(2025, 12, 3), "muster")
+    assert [a["art"] for a in erg["auffaellig"]] == ["rate"]
+    assert "Juli 2025" in erg["auffaellig"][0]["text"] and erg["monate"][-1]["art"] == "offen"

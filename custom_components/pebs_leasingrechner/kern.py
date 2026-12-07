@@ -16,6 +16,7 @@ from homeassistant.core import (
     State,
     callback,
 )
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_change,
@@ -30,6 +31,10 @@ from .const import (
     AKTUALISIERUNG_MINUTEN,
     CONF_KM_SENSOR,
     DOMAIN,
+    KONTO_ALTER_MINUTEN,
+    KONTO_DIENST,
+    KONTO_DOMAIN,
+    KONTO_EREIGNIS,
     SPEICHER_VERSION,
     STATISTIK_ALTER_MINUTEN,
 )
@@ -62,6 +67,9 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.basis_entity_id: str | None = None
         self.km_entity_id: str | None = None
         self._abmelden: list[CALLBACK_TYPE] = []
+        # Abbuchungen des Leasinggebers aus „peBs Kontoauszüge“ (None = Integration nicht vorhanden)
+        self._konto: dict[str, Any] | None = None
+        self._konto_zeit: datetime | None = None
 
     # ------------------------------------------------------------------------------------------------- Einstellungen
 
@@ -102,6 +110,7 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._abmelden.append(async_track_state_change_event(self.hass, [sensor], self._km_ereignis))
             self._km_uebernehmen(self.hass.states.get(sensor))
         self._abmelden.append(async_track_time_change(self.hass, self._tageswechsel, hour=0, minute=0, second=15))
+        self._abmelden.append(self.hass.bus.async_listen(KONTO_EREIGNIS, self._konto_import))
 
     async def async_stop(self) -> None:
         while self._abmelden:
@@ -238,6 +247,78 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
             roh[heute] = max(self.km, roh.get(heute, 0.0))
         return rechner.verlauf_bereinigen(roh)
 
+    # ------------------------------------------------------------------------------------------------- Konto
+
+    @callback
+    def _konto_import(self, _event: Event) -> None:
+        """Neuer Kontoauszug importiert: Abbuchungen gleich neu holen."""
+        self._konto_zeit = None
+        self.hass.async_create_task(self.async_request_refresh())
+
+    def _konto_veraltet(self) -> bool:
+        if self._konto_zeit is None:
+            return True
+        return dt_util.now() - self._konto_zeit > timedelta(minutes=KONTO_ALTER_MINUTEN)
+
+    async def async_konto_laden(self) -> None:
+        """Abbuchungen und Gutschriften des Leasinggebers über den Dienst von „peBs Kontoauszüge“ holen."""
+        self._konto_zeit = dt_util.now()
+        if not self.hass.services.has_service(KONTO_DOMAIN, KONTO_DIENST):
+            self._konto = None
+            return
+        try:
+            v = self.vertrag()
+        except ValueError:
+            return
+        wort = rechner.konto_suchwort(v.leasinggeber)
+        if not wort:
+            self._konto = {"fehler": "Für den Abgleich mit dem Konto fehlt der Name des Leasinggebers in den Vertragsdaten."}
+            return
+        von = (v.beginn - timedelta(days=45)).isoformat()
+        buchungen: list[dict[str, Any]] = []
+        try:
+            kennzahlen = await self.hass.services.async_call(
+                KONTO_DOMAIN, "daten", {"teile": ["kennzahlen"]}, blocking=True, return_response=True
+            )
+            for seite in range(1, 6):
+                antwort = await self.hass.services.async_call(
+                    KONTO_DOMAIN,
+                    KONTO_DIENST,
+                    {"suche": wort, "von": von, "pro_seite": 1000, "seite": seite, "umbuchungen": False},
+                    blocking=True,
+                    return_response=True,
+                )
+                antwort = antwort or {}
+                buchungen += [
+                    b for b in antwort.get("buchungen") or [] if wort in rechner.konto_text(b.get("gegenpartei")).replace(" ", "")
+                ]
+                if seite >= (antwort.get("seiten") or 1):
+                    break
+        except (HomeAssistantError, ValueError, TypeError) as err:
+            _LOGGER.debug("Kontoauszüge nicht lesbar: %s", err)
+            self._konto = {"fehler": f"Die Kontoauszüge ließen sich gerade nicht lesen ({err})."}
+            return
+        k = (kennzahlen or {}).get("kennzahlen") or {}
+        self._konto = {"buchungen": buchungen, "von": k.get("von"), "bis": k.get("stand") or k.get("bis"), "suchwort": wort}
+
+    def _konto_auswerten(self, heute: date) -> dict[str, Any] | None:
+        if self._konto is None:
+            return None
+        if self._konto.get("fehler"):
+            return {"verfuegbar": False, "grund": self._konto["fehler"]}
+        try:
+            return rechner.konto_abgleich(
+                self.vertrag(),
+                self._konto["buchungen"],
+                heute,
+                rechner.datum(self._konto.get("von")),
+                rechner.datum(self._konto.get("bis")),
+                self._konto.get("suchwort"),
+            )
+        except (ValueError, TypeError, KeyError) as err:
+            _LOGGER.warning("Abgleich mit dem Konto fehlgeschlagen: %s", err)
+            return {"verfuegbar": False, "grund": "Der Abgleich mit dem Konto ist fehlgeschlagen (siehe Protokoll)."}
+
     # ------------------------------------------------------------------------------------------------- Rechnen
 
     def berechnen(self) -> dict[str, Any]:
@@ -248,6 +329,13 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
         erg["km_zeit"] = self.km_zeit.isoformat() if self.km_zeit else None
         erg["entitaeten"] = {"basis": self.basis_entity_id, "km_manuell": self.km_entity_id}
         erg["eintrag"] = self.entry.entry_id
+        konto = self._konto_auswerten(jetzt.date())
+        erg["konto"] = konto
+        verfuegbar = bool(konto and konto.get("verfuegbar"))
+        erg["konto_bezahlt"] = konto.get("summe_ist") if verfuegbar else None
+        erg["konto_differenz"] = konto.get("differenz") if verfuegbar else None
+        erg["konto_auffaellig"] = len(konto.get("auffaellig") or []) if verfuegbar else None
+        erg["konto_stand"] = konto.get("stand") if verfuegbar else None
         return erg
 
     def angebot_pruefen(self, angebot: rechner.Aenderung) -> dict[str, Any]:
@@ -271,6 +359,8 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         if self._statistik_veraltet():
             await self.async_statistik_laden()
+        if self._konto_veraltet():
+            await self.async_konto_laden()
         try:
             return self.berechnen()
         except Exception as err:

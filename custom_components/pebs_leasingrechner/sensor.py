@@ -125,6 +125,11 @@ SENSOREN: tuple[LeasingSensorBeschreibung, ...] = (
         icon="mdi:cash-check", suggested_display_precision=2, attribute=("sonderzahlung", "nebenkosten", "kosten_pro_km_bisher"),
     ),
     LeasingSensorBeschreibung(
+        key="konto_bezahlt", name="Bezahlt laut Konto", wert="konto_bezahlt", native_unit_of_measurement=EUR,
+        state_class=MESSUNG, icon="mdi:bank-check", suggested_display_precision=2,
+        attribute=("konto_differenz", "konto_auffaellig", "konto_stand"),
+    ),
+    LeasingSensorBeschreibung(
         key="offen", name="Noch zu zahlen", wert="offen", native_unit_of_measurement=EUR, state_class=MESSUNG,
         icon="mdi:cash-minus", suggested_display_precision=2, attribute=("raten_gesamt",),
     ),

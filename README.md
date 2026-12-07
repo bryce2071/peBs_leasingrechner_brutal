@@ -83,6 +83,22 @@ entity: sensor.leasing_mg_zs_ev_status
 Die Diagramme werden in der echten Kartenbreite gezeichnet; auf dem Handy werden die Tabs zu Knöpfen, breite Tabellen
 blenden Nebenspalten aus und die Historie wird zur kompakten Liste.
 
+## Abgleich mit dem Konto
+
+Ist die Integration [peBs Kontoauszüge](https://github.com/bryce2071/peBs-kontoauszuege) installiert, holt der
+Leasingrechner stündlich (und nach jedem neuen Kontoauszug) die Abbuchungen des Leasinggebers – gesucht wird mit dem
+ersten Wort des Leasinggebers aus den Vertragsdaten („Arval Deutschland GmbH“ → „arval“) – und vergleicht sie Monat für
+Monat mit den Raten laut Vertrag:
+
+- **Bezahlt laut Konto** gegen **laut Vertrag fällig** und der Unterschied (Sensor `…_bezahlt_laut_konto`).
+- **Doppelt abgebucht** (mit der Frist, bis zu der sich die SEPA-Lastschrift zurückgeben lässt), **Rate fehlt**,
+  **mehr/weniger abgebucht** und **„Seit … wird eine andere Rate abgebucht“** (Vertragsänderung eintragen?).
+- Ein erster Teilmonat, der mit dem zweiten abgebucht wird, und eine Nachberechnung nach einer Ratenänderung gleichen
+  sich mit dem Nachbarmonat aus und sind nicht auffällig; eine erstattete Abbuchung zählt nicht.
+
+Das Cockpit zeigt das unter **Kosten → Abgleich mit dem Konto** (mit Tabelle der letzten 12 Monate) und wichtige
+Auffälligkeiten auch in der Übersicht. Gespeichert wird davon nichts.
+
 ## Entitäten (Beispiel „MG ZS EV“)
 
 - `sensor.leasing_mg_zs_ev_status` – Im Plan / Über Plan / Unter Plan, mit Empfehlung (Daten für die Karte)
@@ -92,7 +108,7 @@ blenden Nebenspalten aus und die Historie wird zur kompakten Liste.
   `…_ab_jetzt_erlaubt_pro_monat`, `…_fahrleistung_pro_jahr`
 - `sensor.leasing_mg_zs_ev_prognose_kilometerstand_bei_vertragsende`, `…_prognose_mehr_oder_minderkilometer`,
   `…_prognose_kilometer_abrechnung`, `…_abrechnung_bei_vertragstempo_ab_heute`
-- `sensor.leasing_mg_zs_ev_aktuelle_monatsrate`, `…_bisher_bezahlt`, `…_noch_zu_zahlen`, `…_gesamtkosten_prognose`,
+- `sensor.leasing_mg_zs_ev_aktuelle_monatsrate`, `…_bisher_bezahlt`, `…_bezahlt_laut_konto`, `…_noch_zu_zahlen`, `…_gesamtkosten_prognose`,
   `…_kosten_pro_kilometer_prognose`
 - `binary_sensor.leasing_mg_zs_ev_nachzahlung_droht`
 - `select.leasing_mg_zs_ev_prognose_basis`, `number.leasing_mg_zs_ev_kilometerstand_eintragen`
@@ -106,6 +122,8 @@ blenden Nebenspalten aus und die Historie wird zur kompakten Liste.
 
 ## Versionen
 
+- **1.2.0** – Abgleich mit dem Konto (peBs Kontoauszüge): Raten laut Konto gegen laut Vertrag, doppelte, fehlende und
+  abweichende Abbuchungen, neuer Sensor „Bezahlt laut Konto“; Releases entstehen jetzt automatisch beim Push.
 - **1.1.0** – neue Karte **peBs Leasing-Cockpit** (Übersicht, Kilometer, Prognose, Kosten, Vertrag, Historie als
   Listenansicht vom Erstvertrag über jede Änderung); die Karten werden als Dashboard-Ressource angemeldet und bei jedem
   Start aktuell gehalten (so findet auch die Handy-App neue Karten ohne Cache-Leeren); Monate nach einer Datenlücke gelten

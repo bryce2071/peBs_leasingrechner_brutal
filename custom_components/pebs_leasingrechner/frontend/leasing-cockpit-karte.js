@@ -10,7 +10,7 @@
  */
 
 const KARTE = "pebs-leasing-cockpit";
-const KARTE_VERSION = "1.1.0";
+const KARTE_VERSION = "1.2.0";
 const TYP = "pebs_leasingrechner";
 const TAG_MS = 86400000;
 const SCHMAL = 560; // ab dieser Kartenbreite (px) abwärts: Handy-Layout
@@ -375,6 +375,7 @@ class PebsLeasingCockpit extends HTMLElement {
         `<b>${st.monate_ueber_soll} von ${volle}</b> vollen Monaten lagen über dem erlaubten Monatswert.`,
       ]);
     if (c.vertragsvergleich?.hat_aenderungen && c.vertragsvergleich.fazit) punkte.push(["lila", esc(c.vertragsvergleich.fazit)]);
+    for (const a of d.konto?.auffaellig || []) if (a.wichtig || a.art === "rate") punkte.unshift(["rot", `<b>Konto:</b> ${esc(a.text)}`]);
     return `${ringe}
       <div class="kacheln">${kacheln}</div>
       ${karte("Kilometer: erlaubt, gefahren und Prognose", diagrammKumuliert(d, ctx), legendeKumuliert(d))}
@@ -568,7 +569,40 @@ class PebsLeasingCockpit extends HTMLElement {
       ${karte("Wofür das Geld geht", stapel, "")}
       ${karte("Monatsraten", diagrammRaten(c, ctx), `<div class="legende"><span><i class="q blau"></i>bezahlt</span><span><i class="q hellblau"></i>noch offen</span></div>`)}
       ${karte("Raten über die Laufzeit (kumuliert)", diagrammBezahlt(c, d, ctx), "")}
+      ${this._konto(d)}
       ${vergleich}`;
+  }
+
+  // Abbuchungen des Leasinggebers laut „peBs Kontoauszüge“ gegen die Raten laut Vertrag
+  _konto(d) {
+    const k = d.konto;
+    if (!k) return "";
+    if (!k.verfuegbar) return karte("Abgleich mit dem Konto", `<div class="hinweis">${esc(k.grund || "Keine Kontodaten.")}</div>`, "");
+    const passt = Math.abs(k.differenz || 0) <= (k.toleranz || 2);
+    const ART = { ok: "", ausgleich: "ausgeglichen", doppelt: "doppelt", fehlt: "fehlt", mehr: "mehr", weniger: "weniger", rate: "andere Rate", offen: "noch offen" };
+    const kacheln = `<div class="kacheln k3">
+      ${kachel("Laut Konto bezahlt", eur(k.summe_ist), `${zahl(k.abbuchungen)} Abbuchungen seit ${k.von ? monatText(k.von, true) : "–"}`)}
+      ${kachel("Laut Vertrag fällig", eur(k.summe_soll), `${zahl(k.raten_bezahlt)} von ${zahl(k.raten)} Raten bezahlt`)}
+      ${kachel("Unterschied", passt ? "passt" : vz(k.differenz, eur), passt ? `±${eur(Math.abs(k.differenz || 0))}` : k.differenz > 0 ? "mehr abgebucht als vereinbart" : "weniger abgebucht als vereinbart", passt ? "gruen" : "rot")}
+    </div>`;
+    const auff = k.auffaellig || [];
+    const punkte = auff.length
+      ? `<div class="punkte">${auff.map((a) => `<div class="punkt ${a.wichtig ? "rot" : "blau"}">${esc(a.text)}</div>`).join("")}</div>`
+      : `<div class="punkte"><div class="punkt gruen">Alle Raten wie vereinbart abgebucht – keine doppelte, fehlende oder abweichende Abbuchung.</div></div>`;
+    const erstattet = (k.erstattet || []).length
+      ? `<div class="legende">Erstattet: ${k.erstattet.map((e) => `${datum(e.zurueck)} ${eur(e.betrag)} (abgebucht ${datum(e.abgebucht)})`).join(" · ")}</div>`
+      : "";
+    const zeilen = (k.monate || []).slice(-12).reverse().map((m) => ({
+      klasse: ["doppelt", "fehlt", "mehr", "weniger", "rate"].includes(m.art) ? "markiert" : "",
+      zellen: [
+        monatText(m.monat, true),
+        eur(m.soll),
+        m.anzahl ? m.buchungen.map(([dd, b]) => `${datumKurz(dd)}: ${eur(b)}`).join("<br>") : "–",
+        { html: ART[m.art] ? `${ART[m.art]}${m.art !== "offen" && m.diff ? ` (${vz(m.diff, eur)})` : ""}` : "✓", klasse: ["doppelt", "fehlt", "mehr", "rate"].includes(m.art) ? "rot" : m.art === "ok" ? "gruen" : "" },
+      ],
+    }));
+    const fuss = `<div class="legende">Abbuchungen mit „${esc(k.suchwort || "")}“ aus peBs Kontoauszüge, Stand ${datum(k.stand)}${k.letzte ? ` · letzte am ${datum(k.letzte.datum)} (${eur(k.letzte.betrag)})` : ""}. Die letzten 12 Monate; ein Teilmonat oder eine Nachberechnung, die der Folgemonat ausgleicht, gilt als „ausgeglichen“.</div>`;
+    return karte("Abgleich mit dem Konto", `${kacheln}${punkte}${erstattet}${tabelle(["Monat", "Vertrag", "Abgebucht", "Ergebnis"], zeilen)}`, fuss);
   }
 
   // ---------------------------------------------------------------------------------------------- Vertrag

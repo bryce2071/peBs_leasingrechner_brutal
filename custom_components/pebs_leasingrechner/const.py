@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_leasingrechner"
 NAME = "peBs Leasingrechner"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 REPO = "https://github.com/bryce2071/pebs_leasingrechner_brutal"
 
 # Karten (werden von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -12,6 +12,12 @@ STATIC_URL = "/pebs_leasingrechner_dateien"
 KARTEN_DATEIEN = ("leasingrechner-karte.js", "leasing-cockpit-karte.js")
 
 SPEICHER_VERSION = 1
+
+# Abgleich mit dem Konto: Abbuchungen des Leasinggebers aus „peBs Kontoauszüge“ (wenn installiert)
+KONTO_DOMAIN = "pebs_kontoauszuege"
+KONTO_DIENST = "buchungen"
+KONTO_EREIGNIS = "pebs_kontoauszuege_import"
+KONTO_ALTER_MINUTEN = 60
 AKTUALISIERUNG_MINUTEN = 15
 STATISTIK_ALTER_MINUTEN = 60
 ABLESUNGEN_MAX_TAGE = 2500
