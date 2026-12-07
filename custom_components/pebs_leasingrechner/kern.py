@@ -18,6 +18,7 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_state_change_event,
     async_track_time_change,
 )
@@ -70,6 +71,7 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Abbuchungen des Leasinggebers aus „peBs Kontoauszüge“ (None = Integration nicht vorhanden)
         self._konto: dict[str, Any] | None = None
         self._konto_zeit: datetime | None = None
+        self._konto_wiederholen: CALLBACK_TYPE | None = None
 
     # ------------------------------------------------------------------------------------------------- Einstellungen
 
@@ -118,6 +120,9 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_stop(self) -> None:
         while self._abmelden:
             self._abmelden.pop()()
+        if self._konto_wiederholen:
+            self._konto_wiederholen()
+            self._konto_wiederholen = None
         await self._store.async_save(self._speicherdaten())
 
     # ------------------------------------------------------------------------------------------------- Speicher
@@ -259,6 +264,11 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(self.async_request_refresh())
 
     @callback
+    def _konto_nochmal(self, _jetzt: datetime) -> None:
+        self._konto_wiederholen = None
+        self.hass.async_create_task(self.async_request_refresh())
+
+    @callback
     def _konto_dienst_neu(self, event_data: dict[str, Any]) -> bool:
         return event_data.get("domain") == KONTO_DOMAIN and event_data.get("service") == KONTO_DIENST
 
@@ -301,8 +311,12 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if seite >= (antwort.get("seiten") or 1):
                     break
         except (HomeAssistantError, ValueError, TypeError) as err:
+            # z. B. direkt nach dem Start, solange „peBs Kontoauszüge“ seine Daten noch lädt: in 2 Minuten nochmal
             _LOGGER.debug("Kontoauszüge nicht lesbar: %s", err)
             self._konto = {"fehler": f"Die Kontoauszüge ließen sich gerade nicht lesen ({err})."}
+            self._konto_zeit = None
+            if self._konto_wiederholen is None:
+                self._konto_wiederholen = async_call_later(self.hass, 120, self._konto_nochmal)
             return
         k = (kennzahlen or {}).get("kennzahlen") or {}
         self._konto = {"buchungen": buchungen, "von": k.get("von"), "bis": k.get("stand") or k.get("bis"), "suchwort": wort}
