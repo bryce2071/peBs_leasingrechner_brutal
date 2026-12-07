@@ -7,7 +7,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import EVENT_SERVICE_REGISTERED, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -111,6 +111,9 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._km_uebernehmen(self.hass.states.get(sensor))
         self._abmelden.append(async_track_time_change(self.hass, self._tageswechsel, hour=0, minute=0, second=15))
         self._abmelden.append(self.hass.bus.async_listen(KONTO_EREIGNIS, self._konto_import))
+        self._abmelden.append(
+            self.hass.bus.async_listen(EVENT_SERVICE_REGISTERED, self._konto_import, event_filter=self._konto_dienst_neu)
+        )
 
     async def async_stop(self) -> None:
         while self._abmelden:
@@ -255,6 +258,10 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._konto_zeit = None
         self.hass.async_create_task(self.async_request_refresh())
 
+    @callback
+    def _konto_dienst_neu(self, event_data: dict[str, Any]) -> bool:
+        return event_data.get("domain") == KONTO_DOMAIN and event_data.get("service") == KONTO_DIENST
+
     def _konto_veraltet(self) -> bool:
         if self._konto_zeit is None:
             return True
@@ -262,10 +269,11 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_konto_laden(self) -> None:
         """Abbuchungen und Gutschriften des Leasinggebers über den Dienst von „peBs Kontoauszüge“ holen."""
-        self._konto_zeit = dt_util.now()
         if not self.hass.services.has_service(KONTO_DOMAIN, KONTO_DIENST):
             self._konto = None
+            self._konto_zeit = None  # beim nächsten Durchlauf wieder versuchen (Kontoauszüge startet evtl. später)
             return
+        self._konto_zeit = dt_util.now()
         try:
             v = self.vertrag()
         except ValueError:
@@ -289,9 +297,7 @@ class LeasingKoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     return_response=True,
                 )
                 antwort = antwort or {}
-                buchungen += [
-                    b for b in antwort.get("buchungen") or [] if wort in rechner.konto_text(b.get("gegenpartei")).replace(" ", "")
-                ]
+                buchungen += [b for b in antwort.get("buchungen") or [] if rechner.konto_passt(b.get("gegenpartei"), wort)]
                 if seite >= (antwort.get("seiten") or 1):
                     break
         except (HomeAssistantError, ValueError, TypeError) as err:

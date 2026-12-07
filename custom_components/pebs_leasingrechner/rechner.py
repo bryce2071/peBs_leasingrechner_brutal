@@ -1342,6 +1342,11 @@ def konto_suchwort(leasinggeber: str | None) -> str | None:
     return None
 
 
+def konto_passt(gegenpartei: Any, wort: str) -> bool:
+    """Gegenpartei gehört zum Leasinggeber: ein Wort beginnt mit dem Suchwort („Arval MG Leasing“, nicht „Tar Vala“)."""
+    return any(teil.startswith(wort) for teil in re.split(r"[^a-z0-9]+", konto_text(gegenpartei)) if teil)
+
+
 def _monat_lang(m: date) -> str:
     return f"{_MONATSNAMEN[m.month - 1]} {m.year}"
 

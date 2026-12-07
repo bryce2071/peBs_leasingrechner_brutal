@@ -328,3 +328,10 @@ def test_konto_abgleich_falsche_rate_und_offener_monat():
     erg = rechner.konto_abgleich(v, _abbuchungen(raten), date(2025, 12, 3), None, date(2025, 12, 3), "muster")
     assert [a["art"] for a in erg["auffaellig"]] == ["rate"]
     assert "Juli 2025" in erg["auffaellig"][0]["text"] and erg["monate"][-1]["art"] == "offen"
+
+
+def test_konto_passt():
+    assert rechner.konto_passt("Arval MG Leasing", "arval")
+    assert rechner.konto_passt("ARVAL DEUTSCHLAND GMBH", "arval")
+    assert not rechner.konto_passt("Trgovina Tar Vala Camp", "arval")
+    assert not rechner.konto_passt("Karval Shop", "arval")

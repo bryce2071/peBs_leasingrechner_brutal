@@ -10,7 +10,7 @@
  */
 
 const KARTE = "pebs-leasing-cockpit";
-const KARTE_VERSION = "1.2.0";
+const KARTE_VERSION = "1.2.1";
 const TYP = "pebs_leasingrechner";
 const TAG_MS = 86400000;
 const SCHMAL = 560; // ab dieser Kartenbreite (px) abwärts: Handy-Layout
