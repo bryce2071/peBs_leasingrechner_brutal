@@ -19,10 +19,10 @@
           "nebenkosten": "Einmalige Nebenkosten"
         },
         "data_description": {
-          "fahrzeug": "Z. B. „MG ZS EV“ – daraus werden Gerät und Entitäten benannt.",
+          "fahrzeug": "Z. B. „Muster EV“ – daraus werden Gerät und Entitäten benannt.",
           "beginn": "Tag der Übernahme laut Leasingbestätigung.",
           "laufzeit_monate": "Vereinbarte Laufzeit in Monaten.",
-          "ende": "Leer lassen, dann wird es aus Beginn und Laufzeit berechnet (Beginn 04.09.2024 + 48 Monate → 03.09.2028).",
+          "ende": "Leer lassen, dann wird es aus Beginn und Laufzeit berechnet (Beginn 15.03.2025 + 36 Monate → 14.03.2028).",
           "km_gesamt": "Nur ausfüllen, wenn im Vertrag eine feste Gesamtlaufleistung steht, die von km/Jahr × Laufzeit abweicht.",
           "nebenkosten": "Überführung, Zulassung usw. – nur wenn nicht schon in der Rate enthalten."
         }
@@ -126,10 +126,10 @@
           "notiz": "Notiz"
         },
         "data_description": {
-          "datum": "Ab wann die neue Rate und die neuen km/Jahr gelten (z. B. 01.10.2025).",
+          "datum": "Ab wann die neue Rate und die neuen km/Jahr gelten (z. B. 01.04.2026).",
           "km_jahr": "Die neuen km/Jahr gelten nur ab „Gilt ab“ – die Zeit davor behält ihre bisherigen km/Jahr.",
           "km_rueckwirkend": "Nur anhaken, wenn der Leasinggeber die neuen km/Jahr für die ganze Laufzeit ansetzt (dann meist mit Nachzahlung).",
-          "km_gesamt": "Wenn der Leasinggeber eine Gesamtlaufleistung nennt (z. B. 152.800 km), wird die Rechnung darauf abgestimmt.",
+          "km_gesamt": "Wenn der Leasinggeber eine Gesamtlaufleistung nennt (z. B. 137.000 km), wird die Rechnung darauf abgestimmt.",
           "km_zusatz": "Gekauftes Kilometerpaket; wird ab „Gilt ab“ bis zum Vertragsende verteilt.",
           "einmalzahlung": "Positiv = du zahlst, negativ = Gutschrift."
         }

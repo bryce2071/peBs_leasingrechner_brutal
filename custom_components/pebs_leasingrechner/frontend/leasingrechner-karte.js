@@ -4,13 +4,13 @@
  * Daten kommen aus dem Status-Sensor der Integration (Attribut „daten“).
  *
  *   type: custom:pebs-leasingrechner-karte
- *   entity: sensor.leasing_mg_zs_ev_status
- *   titel: Leasing MG          (optional)
+ *   entity: sensor.leasing_muster_ev_status
+ *   titel: Leasing             (optional)
  *   kompakt: false             (optional – nur Kopf, Kennzahlen und Prognose)
  */
 
 const KARTE = "pebs-leasingrechner-karte";
-const KARTE_VERSION = "1.5.1";
+const KARTE_VERSION = "1.5.2";
 const HERKUNFT = "peBs Leasingrechner";
 const TYP = "pebs_leasingrechner";
 

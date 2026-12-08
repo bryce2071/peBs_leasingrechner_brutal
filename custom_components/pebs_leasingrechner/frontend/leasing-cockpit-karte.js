@@ -3,14 +3,14 @@
  * Tabs: Übersicht · Kilometer · Prognose · Kosten · Vertrag · Historie (Liste: Erstvertrag + jede Änderung als eigene Zeile).
  *
  *   type: custom:pebs-leasing-cockpit
- *   entity: sensor.leasing_mg_zs_ev_status
+ *   entity: sensor.leasing_muster_ev_status
  *   tab: uebersicht      (optional: Start-Tab – uebersicht, kilometer, prognose, kosten, vertrag, historie)
  *   alles: false         (optional: true = alle Bereiche untereinander statt Tabs)
- *   titel: Leasing MG    (optional)
+ *   titel: Leasing       (optional)
  */
 
 const KARTE = "pebs-leasing-cockpit";
-const KARTE_VERSION = "1.5.1";
+const KARTE_VERSION = "1.5.2";
 const TYP = "pebs_leasingrechner";
 const HERKUNFT = "peBs Leasingrechner";
 const TAG_MS = 86400000;

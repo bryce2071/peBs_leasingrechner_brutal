@@ -2,14 +2,14 @@
 
 Grundlagen
 - Erlaubte Kilometer laufen tagesgenau auf: km pro Jahr / 365,25 je Tag (4 Jahre = 1.461 Tage = genau 4 × km/Jahr).
-- Eine Vertragsänderung gilt ab ihrem Datum („ab Oktober 2025 gelten 33.500 km/Jahr, davor 20.000“) oder – wenn so
+- Eine Vertragsänderung gilt ab ihrem Datum („ab April 2026 gelten 25.000 km/Jahr, davor 15.000“) oder – wenn so
   vereinbart – rückwirkend ab Vertragsbeginn. Zusätzliche Kilometerpakete werden vom Datum bis zum Vertragsende verteilt.
 - Hat der Leasinggeber eine Gesamtlaufleistung bestätigt, wird die Soll-Kurve so gestreckt, dass sie am Vertragsende
   genau dort ankommt (die Abweichung zur eigenen Rechnung steht im Ergebnis).
 - Raten werden wie beim Leasinggeber nach Kalendermonaten abgerechnet: erster und letzter Monat anteilig nach Tagen,
   fällig am Monatsersten (der erste Teilmonat bei Beginn).
 - Mehr-/Minderkilometer: Freikilometer bleiben außer Betracht (Freibetrag) oder gelten als Freigrenze; erstattete
-  Minderkilometer lassen sich deckeln (z. B. höchstens 10.000 km).
+  Minderkilometer lassen sich deckeln (z. B. höchstens 8.000 km).
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ def monate_addieren(d: date, monate: int) -> date:
 
 
 def ende_aus_laufzeit(beginn: date, monate: int) -> date:
-    """Letzter Vertragstag: Beginn 04.09.2024 + 48 Monate → 03.09.2028."""
+    """Letzter Vertragstag: Beginn 15.03.2025 + 36 Monate → 14.03.2028."""
     return monate_addieren(beginn, monate) - timedelta(days=1)
 
 
@@ -1335,7 +1335,7 @@ def konto_text(s: Any) -> str:
 
 
 def konto_suchwort(leasinggeber: str | None) -> str | None:
-    """Suchwort für die Abbuchungen: erstes aussagekräftiges Wort des Leasinggebers („Arval Deutschland GmbH“ → arval)."""
+    """Suchwort für die Abbuchungen: erstes aussagekräftiges Wort des Leasinggebers („Nordlicht Autoleasing GmbH“ → nordlicht)."""
     for wort in re.split(r"[^a-z0-9]+", konto_text(leasinggeber)):
         if len(wort) >= 3 and wort not in _KONTO_FUELL and not wort.isdigit():
             return wort
@@ -1343,7 +1343,7 @@ def konto_suchwort(leasinggeber: str | None) -> str | None:
 
 
 def konto_passt(gegenpartei: Any, wort: str) -> bool:
-    """Gegenpartei gehört zum Leasinggeber: ein Wort beginnt mit dem Suchwort („Arval MG Leasing“, nicht „Tar Vala“)."""
+    """Gegenpartei gehört zum Leasinggeber: ein Wort beginnt mit dem Suchwort („Nordlicht Auto Leasing“, nicht „Camping Nord Licht“)."""
     return any(teil.startswith(wort) for teil in re.split(r"[^a-z0-9]+", konto_text(gegenpartei)) if teil)
 
 

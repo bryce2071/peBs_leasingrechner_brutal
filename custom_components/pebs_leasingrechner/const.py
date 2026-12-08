@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_leasingrechner"
 NAME = "peBs Leasingrechner"
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 REPO = "https://github.com/bryce2071/pebs_leasingrechner_brutal"
 
 # Karten (werden von der Integration ausgeliefert und auf allen Dashboards geladen)

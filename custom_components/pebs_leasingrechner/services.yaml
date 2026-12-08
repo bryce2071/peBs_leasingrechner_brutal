@@ -7,7 +7,7 @@ km_stand_setzen:
           integration: pebs_leasingrechner
     km:
       required: true
-      example: 78381
+      example: 45210
       selector:
         number:
           min: 0
@@ -33,7 +33,7 @@ angebot_pruefen:
           integration: pebs_leasingrechner
     titel:
       required: false
-      example: "Angebot Arval Januar"
+      example: "Angebot Januar"
       selector:
         text:
     datum:

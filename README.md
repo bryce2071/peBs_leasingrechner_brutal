@@ -19,13 +19,13 @@ Wiederverwendbar: Jeder Leasingvertrag ist ein eigener Eintrag. Fürs nächste L
 
 ### Rechenweise
 
-- Erlaubte Kilometer laufen **tagesgenau** auf: km/Jahr ÷ 365,25 je Tag (48 Monate × 20.000 km/Jahr = genau 80.000 km).
+- Erlaubte Kilometer laufen **tagesgenau** auf: km/Jahr ÷ 365,25 je Tag (48 Monate × 15.000 km/Jahr = genau 60.000 km).
 - Eine **Vertragsänderung gilt ab ihrem Datum** – die Zeit davor behält ihre bisherigen km/Jahr. Beispiel: bis
-  30.09.2025 20.000 km/Jahr, ab 01.10.2025 33.500 km/Jahr. Wahlweise rückwirkend ab Vertragsbeginn.
-- Nennt der Leasinggeber eine **Gesamtlaufleistung** (z. B. „ca. 152.800 km“), wird die Soll-Kurve darauf abgestimmt.
+  31.03.2026 15.000 km/Jahr, ab 01.04.2026 25.000 km/Jahr. Wahlweise rückwirkend ab Vertragsbeginn.
+- Nennt der Leasinggeber eine **Gesamtlaufleistung** (z. B. „ca. 137.000 km“), wird die Soll-Kurve darauf abgestimmt.
 - Raten wie beim Leasinggeber: Kalendermonate, erster und letzter Monat anteilig, fällig am Monatsersten.
 - **Freikilometer**: als Freibetrag (nur km über der Toleranz werden berechnet) oder Freigrenze; erstattete
-  Minderkilometer lassen sich deckeln (z. B. 10.000 km).
+  Minderkilometer lassen sich deckeln (z. B. 8.000 km).
 - Der Tachostand kommt aus einem Sensor (Fahrzeug-Integration); der Verlauf aus der Langzeitstatistik. Aussetzer
   (0 km, Rücksprünge, unmögliche Sprünge) werden ignoriert. Ohne Sensor: Kilometerstand von Hand eintragen.
 
@@ -54,8 +54,8 @@ Startseite geladen) und stehen in der Kartenauswahl.
 
 ```yaml
 type: custom:pebs-leasingrechner-karte
-entity: sensor.leasing_mg_zs_ev_status
-# titel: Leasing MG
+entity: sensor.leasing_muster_ev_status
+# titel: Leasing
 # kompakt: true
 ```
 
@@ -74,8 +74,8 @@ Große Karte mit sechs Tabs, vielen Diagrammen, Tabellen und Gegenüberstellunge
 
 ```yaml
 type: custom:pebs-leasing-cockpit
-entity: sensor.leasing_mg_zs_ev_status
-# titel: Leasing MG
+entity: sensor.leasing_muster_ev_status
+# titel: Leasing
 # tab: uebersicht   # Start-Tab: uebersicht, kilometer, prognose, kosten, vertrag, historie
 # alles: true       # alle Bereiche untereinander statt Tabs
 ```
@@ -87,7 +87,7 @@ blenden Nebenspalten aus und die Historie wird zur kompakten Liste.
 
 Ist die Integration [peBs Kontoauszüge](https://github.com/bryce2071/peBs-kontoauszuege) installiert, holt der
 Leasingrechner stündlich (und nach jedem neuen Kontoauszug) die Abbuchungen des Leasinggebers – gesucht wird mit dem
-ersten Wort des Leasinggebers aus den Vertragsdaten („Arval Deutschland GmbH“ → „arval“) – und vergleicht sie Monat für
+ersten Wort des Leasinggebers aus den Vertragsdaten („Nordlicht Autoleasing GmbH“ → „nordlicht“) – und vergleicht sie Monat für
 Monat mit den Raten laut Vertrag:
 
 - **Bezahlt laut Konto** gegen **laut Vertrag fällig** und der Unterschied (Sensor `…_bezahlt_laut_konto`).
@@ -99,20 +99,20 @@ Monat mit den Raten laut Vertrag:
 Das Cockpit zeigt das unter **Kosten → Abgleich mit dem Konto** (mit Tabelle der letzten 12 Monate) und wichtige
 Auffälligkeiten auch in der Übersicht. Gespeichert wird davon nichts.
 
-## Entitäten (Beispiel „MG ZS EV“)
+## Entitäten (Beispiel „Muster EV“)
 
-- `sensor.leasing_mg_zs_ev_status` – Im Plan / Über Plan / Unter Plan, mit Empfehlung (Daten für die Karte)
-- `sensor.leasing_mg_zs_ev_restlaufzeit`, `…_vertragsende`, `…_laufzeit_fortschritt`
-- `sensor.leasing_mg_zs_ev_kilometerstand`, `…_gefahrene_kilometer`, `…_erlaubte_kilometer_bis_heute`,
+- `sensor.leasing_muster_ev_status` – Im Plan / Über Plan / Unter Plan, mit Empfehlung (Daten für die Karte)
+- `sensor.leasing_muster_ev_restlaufzeit`, `…_vertragsende`, `…_laufzeit_fortschritt`
+- `sensor.leasing_muster_ev_kilometerstand`, `…_gefahrene_kilometer`, `…_erlaubte_kilometer_bis_heute`,
   `…_erlaubter_kilometerstand_heute`, `…_abweichung_zum_soll`, `…_erlaubte_kilometer_gesamt`, `…_verbleibende_kilometer`,
   `…_ab_jetzt_erlaubt_pro_monat`, `…_fahrleistung_pro_jahr`
-- `sensor.leasing_mg_zs_ev_prognose_kilometerstand_bei_vertragsende`, `…_prognose_mehr_oder_minderkilometer`,
+- `sensor.leasing_muster_ev_prognose_kilometerstand_bei_vertragsende`, `…_prognose_mehr_oder_minderkilometer`,
   `…_prognose_kilometer_abrechnung`, `…_abrechnung_bei_vertragstempo_ab_heute`
-- `sensor.leasing_mg_zs_ev_aktuelle_monatsrate`, `…_bisher_bezahlt`, `…_bezahlt_laut_konto`, `…_noch_zu_zahlen`, `…_gesamtkosten_prognose`,
+- `sensor.leasing_muster_ev_aktuelle_monatsrate`, `…_bisher_bezahlt`, `…_bezahlt_laut_konto`, `…_noch_zu_zahlen`, `…_gesamtkosten_prognose`,
   `…_kosten_pro_kilometer_prognose`
-- `binary_sensor.leasing_mg_zs_ev_nachzahlung_droht`
-- `select.leasing_mg_zs_ev_prognose_basis`, `number.leasing_mg_zs_ev_kilometerstand_eintragen`
-- je Angebot `sensor.leasing_mg_zs_ev_angebot_…` (Ersparnis pro Monat, Vergleich als Attribute)
+- `binary_sensor.leasing_muster_ev_nachzahlung_droht`
+- `select.leasing_muster_ev_prognose_basis`, `number.leasing_muster_ev_kilometerstand_eintragen`
+- je Angebot `sensor.leasing_muster_ev_angebot_…` (Ersparnis pro Monat, Vergleich als Attribute)
 
 ## Dienste
 

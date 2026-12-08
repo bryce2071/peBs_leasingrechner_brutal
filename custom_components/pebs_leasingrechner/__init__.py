@@ -5,7 +5,7 @@ Aufbau
 - Vertragsänderungen (neue Rate, neue km/Jahr ab Datum oder rückwirkend, neues Vertragsende, km-Pakete, neue
   Mehr-/Minderkilometer-Sätze, Einmalzahlungen, bestätigte Gesamtlaufleistung) und Angebote zum Gegenrechnen
   über „Konfigurieren“.
-- Tachostand aus einem Sensor (z. B. ``sensor.mg_zs_ev_mileage``) oder von Hand; Verlauf aus der Langzeitstatistik.
+- Tachostand aus einem Sensor (z. B. ``sensor.auto_kilometerstand``) oder von Hand; Verlauf aus der Langzeitstatistik.
 - Sensoren je Vertrag, ``binary_sensor`` „Nachzahlung droht“, ``select`` Prognose-Basis, ``number`` Kilometerstand.
 - Dienste ``pebs_leasingrechner.km_stand_setzen``, ``angebot_pruefen`` und ``neu_berechnen``.
 - Karten ``custom:pebs-leasingrechner-karte`` und ``custom:pebs-leasing-cockpit`` – werden als Dashboard-Ressource
