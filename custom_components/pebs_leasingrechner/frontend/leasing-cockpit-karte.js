@@ -10,8 +10,9 @@
  */
 
 const KARTE = "pebs-leasing-cockpit";
-const KARTE_VERSION = "1.4.0";
+const KARTE_VERSION = "1.5.0";
 const TYP = "pebs_leasingrechner";
+const HERKUNFT = "peBs Leasingrechner";
 const TAG_MS = 86400000;
 const SCHMAL = 560; // ab dieser Kartenbreite (px) abwärts: Handy-Layout
 const TABS = [
@@ -468,6 +469,631 @@ PebsMarkieren.NICHT_MARKIERBAR = "button, label, select, option, [role=tab], [ro
   + "ha-icon, ha-svg-icon, ha-state-icon, ha-icon-button, ha-button, mwc-button, ha-switch, ha-checkbox, ha-radio, ha-slider, ha-select";
 // ------------------------------------------------------------------ Ende „Markieren und kopieren“
 
+// ------------------------------------------------------------------ Weitergeben (gleich in allen peBs-Karten)
+// Unter jeder Einschätzung und jedem Eintrag – Befunden, Hinweisen, Empfehlungen, Fristen, Buchungen, Antworten von
+// Claude … – stehen vier Knöpfe: „Kopieren“ legt Titel und Text in die Zwischenablage (auch ohne HTTPS). „Teilen“ schickt
+// sie an eine App: in der Android-App von Home Assistant über die Android-Auswahl „Teilen mit …“ (ein intent:-Link, den
+// die App an Android weiterreicht), im Browser mit HTTPS über die Teilen-Funktion des Systems, sonst wird kopiert.
+// „Als Aufgabe“ öffnet das Formular „Neue Aufgabe“ von peBs Familienaufgaben vorausgefüllt über der Seite (ohne
+// Familienaufgaben fehlt der Knopf). „Claude fragen“ schickt eine Frage samt Text des Eintrags an den peBs Assistenten
+// (Dienst frage); dieselbe Claude-Aufgabe, die dort die Dokumente auswertet, beantwortet sie. Frage, Stand und Antwort
+// stehen danach unter dem Eintrag (Websocket pebs_assistent/fragen) – die Antwort wieder mit Kopieren, Teilen, Als
+// Aufgabe. Angelegte Aufgaben merkt sich der Baustein auf diesem Gerät („Als Aufgabe angelegt: …“ mit Link).
+// Karte: PebsWeitergeben.knoepfe(this, { id, titel, text, quelle, tags, aufgabe, notiz, kopieren, betreff, fragen }[,
+// { klasse, kompakt }]) gibt die Leiste als HTML zurück – id = fester Schlüssel des Eintrags (sonst der Titel), quelle =
+// Name der Integration, aufgabe = Titel der Aufgabe (sonst titel), notiz = Notiz der Aufgabe (sonst Titel, Text und
+// Herkunft), kopieren = nur dieser Text beim Kopieren, fragen: false = ohne „Claude fragen“ (z. B. wo die Karte eigene
+// Rückfragen hat), dom: true bzw. ein CSS-Selektor = den Text erst beim Tippen aus dem umgebenden Bereich lesen (was
+// dort zu sehen ist, ohne Knöpfe und Eingabefelder) – für Abschnitte, deren Text sich schwer zusammensetzen lässt.
+// Klicks und Eingaben fängt der Baustein selbst an this.shadowRoot ab, in der Erfassungsphase – so klappt ein
+// umgebender Klick-Bereich nichts auf oder zu. PebsWeitergeben.text(...teile) setzt Zeilen ohne leere Teile zusammen.
+class PebsWeitergeben {
+  static knoepfe(karte, e, opt = {}) {
+    if (!karte || !e || !(e.titel || e.text)) return "";
+    const k = PebsWeitergeben.schluessel(e);
+    PebsWeitergeben.ablegen(karte, k, e);
+    PebsWeitergeben.binden(karte);
+    const esc = PebsWeitergeben.esc;
+    const knopf = (art, icon, text, hinweis) => `<button type="button" class="pebs-wg-knopf" data-pebs-wg="${art}" data-pebs-wg-k="${k}" title="${esc(hinweis)}"><ha-icon icon="${icon}"></ha-icon><span>${text}</span></button>`;
+    const fragen = PebsWeitergeben.fragenDa(karte, e);
+    if (fragen) PebsWeitergeben.fragenLaden(karte, e.quelle);
+    const klassen = ["pebs-wg", opt.klasse || "", opt.kompakt ? "pebs-wg-kompakt" : ""].filter(Boolean).join(" ");
+    return `<div class="${esc(klassen)}" data-pebs-wg-leiste="${k}">`
+      + knopf("kopieren", "mdi:content-copy", "Kopieren", "Text in die Zwischenablage kopieren")
+      + knopf("teilen", "mdi:share-variant", "Teilen", "An eine App senden, z. B. WhatsApp oder E-Mail")
+      + (PebsWeitergeben.aufgabenDa(karte) ? knopf("aufgabe", "mdi:clipboard-plus-outline", "Als Aufgabe", "Als Aufgabe in peBs Familienaufgaben anlegen – das Formular öffnet sich vorausgefüllt") : "")
+      + (fragen ? knopf("fragen", "mdi:chat-question-outline", "Claude fragen", "Frage zu diesem Eintrag an Claude – die Antwort erscheint hier") : "")
+      + `<div class="pebs-wg-unten" data-pebs-wg-unten="${k}">${PebsWeitergeben.untenHtml(karte, k, e)}</div></div>`;
+  }
+
+  // Zeilen zusammensetzen: leere Teile fallen weg, Listen werden aufgelöst
+  static text(...teile) {
+    return teile.flat(3).map((t) => (t === null || t === undefined || t === false ? "" : String(t).trim())).filter(Boolean).join("\n");
+  }
+
+  static schluessel(e) {
+    const s = `${e.quelle || ""}|${e.id || e.titel || e.text || ""}`;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return `w${h.toString(36)}`;
+  }
+
+  static ablegen(karte, k, e) {
+    if (!karte.__pebsWg) karte.__pebsWg = new Map();
+    const m = karte.__pebsWg;
+    m.delete(k);
+    m.set(k, e);
+    if (m.size > 800) [...m.keys()].slice(0, 400).forEach((alt) => m.delete(alt));
+  }
+
+  static binden(karte) {
+    const w = karte.shadowRoot;
+    if (!w || typeof w.addEventListener !== "function") return;
+    if (!w.__pebsWgBlatt) {
+      try {
+        w.__pebsWgBlatt = new CSSStyleSheet();
+        w.__pebsWgBlatt.replaceSync(PebsWeitergeben.STIL);
+      } catch (x) {
+        w.__pebsWgBlatt = "ohne"; // ältere Browser: ohne eigenen Stil
+      }
+    }
+    // Setzt eine Karte ihre Stile später neu, den eigenen wieder dazunehmen
+    if (w.__pebsWgBlatt !== "ohne" && Array.isArray(w.adoptedStyleSheets) && !w.adoptedStyleSheets.includes(w.__pebsWgBlatt)) {
+      try {
+        w.adoptedStyleSheets = [...w.adoptedStyleSheets, w.__pebsWgBlatt];
+      } catch (x) {
+        /* ohne eigenen Stil */
+      }
+    }
+    if (w.__pebsWgAn) return;
+    w.__pebsWgAn = true;
+    w.addEventListener("click", (ev) => {
+      const el = ev.target && ev.target.closest ? ev.target.closest("[data-pebs-wg]") : null;
+      if (el) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        PebsWeitergeben.klick(karte, el);
+      } else if (ev.target && ev.target.closest && ev.target.closest(".pebs-wg-form")) {
+        ev.stopPropagation(); // Tipp ins Frage-Feld: nichts auf- oder zuklappen
+      }
+    }, true);
+    // Eingaben im Frage-Feld merken (übersteht das Neuzeichnen der Karte) und nicht an die Karte weitergeben
+    const eingabe = (ev) => {
+      const el = ev.target;
+      if (!el || !el.dataset || !el.dataset.pebsWgFeld) return;
+      ev.stopPropagation();
+      const f = karte.__pebsWgFrage;
+      if (f) f[el.dataset.pebsWgFeld] = el.value;
+    };
+    w.addEventListener("input", eingabe, true);
+    w.addEventListener("change", eingabe, true);
+    w.addEventListener("keydown", (ev) => {
+      if (ev.target && ev.target.dataset && ev.target.dataset.pebsWgFeld) ev.stopPropagation();
+    }, true);
+  }
+
+  static async klick(karte, el) {
+    const art = el.dataset.pebsWg;
+    if (art === "oeffnen") {
+      PebsWeitergeben.navigieren(el.getAttribute("href"));
+      return;
+    }
+    if (el.disabled) return;
+    const k = el.dataset.pebsWgK;
+    const e = karte.__pebsWg && karte.__pebsWg.get(k);
+    if (art === "frage-weg") {
+      await PebsWeitergeben.frageWeg(karte, el);
+      return;
+    }
+    if (!e) return;
+    if (e.dom) {
+      e.text = PebsWeitergeben.bereichText(el, e);
+      if (e.text.startsWith(`${e.titel}\n`)) e.text = e.text.slice(e.titel.length + 1);
+    }
+    if (art === "kopieren") {
+      const ok = await PebsWeitergeben.kopieren(PebsWeitergeben.kopierText(e));
+      PebsWeitergeben.meldung(karte, el, ok ? "Kopiert" : "Kopieren ging nicht", ok);
+    } else if (art === "teilen") {
+      await PebsWeitergeben.teilen(karte, el, e);
+    } else if (art === "aufgabe") {
+      await PebsWeitergeben.alsAufgabe(karte, el, e, k);
+    } else if (art === "fragen") {
+      PebsWeitergeben.fragenFormular(karte, k);
+    } else if (art === "fragen-zu") {
+      karte.__pebsWgFrage = null;
+      PebsWeitergeben.aktualisieren(karte, k);
+    } else if (art === "senden") {
+      await PebsWeitergeben.fragenSenden(karte, el, e, k);
+    }
+  }
+
+  // Sichtbarer Text des Bereichs um die Leiste (ohne Knöpfe, Felder, Symbole und Erklärungen)
+  static bereichText(el, e) {
+    const leiste = el && el.closest ? el.closest("[data-pebs-wg-leiste]") : null;
+    if (!leiste) return e.text || "";
+    const wurzel = (typeof e.dom === "string" && leiste.closest(e.dom)) || leiste.parentElement;
+    return PebsWeitergeben.domText(wurzel);
+  }
+
+  static domText(wurzel) {
+    if (!wurzel) return "";
+    const BLOCK = /^(DIV|P|LI|TR|H[1-6]|SECTION|TABLE|THEAD|TBODY|UL|OL|DL|DT|DD|DETAILS|SUMMARY|FIGURE|ARTICLE|HEADER|FOOTER|BLOCKQUOTE|PRE|HA-CARD)$/;
+    const WEG = /^(BUTTON|SELECT|OPTION|INPUT|TEXTAREA|SCRIPT|STYLE|SVG|HA-ICON|DATALIST|TEMPLATE|CANVAS|IMG)$/;
+    // Anzeigeart laut Stil: Ausgeblendetes fällt weg; Kästchen in der Zeile (Chips, Marken) bekommen Abstand
+    const anzeige = (n) => {
+      try {
+        return typeof getComputedStyle === "function" && n.isConnected ? getComputedStyle(n).display || "" : "";
+      } catch (_) {
+        return "";
+      }
+    };
+    let aus = "";
+    const gehe = (n) => {
+      if (n.nodeType === 3) {
+        aus += n.nodeValue.replace(/\s+/g, " ");
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const t = String(n.tagName).toUpperCase();
+      const kl = n.classList;
+      if (WEG.test(t) || (kl && (kl.contains("pebs-wg") || kl.contains("pebs-hilfe") || kl.contains("pebs-mk-zettel")))) return;
+      if (t === "BR") {
+        aus += "\n";
+        return;
+      }
+      const d = n === wurzel ? "" : anzeige(n);
+      if (d === "none") return;
+      const block = BLOCK.test(t);
+      const kaestchen = !block && d !== "" && d !== "inline" && d !== "contents" && !/^table-/.test(d);
+      if (block) aus += "\n";
+      else if (kaestchen) aus += " ";
+      if (t === "DETAILS" && !n.open) {
+        const kopf = [...n.children].find((c) => String(c.tagName).toUpperCase() === "SUMMARY");
+        if (kopf) gehe(kopf);
+        aus += "\n";
+        return;
+      }
+      n.childNodes.forEach(gehe);
+      if (t === "TH") aus += ": ";
+      else if (t === "TD") aus += "  ";
+      if (block) aus += "\n";
+      else if (kaestchen) aus += " ";
+    };
+    gehe(wurzel);
+    return aus.split("\n").map((z) => z.replace(/[ \t]+/g, " ").trim()).filter(Boolean).join("\n");
+  }
+
+  static kopierText(e) {
+    if (e.kopieren !== undefined && e.kopieren !== null) return String(e.kopieren);
+    return [e.titel, e.text].map((x) => String(x || "").trim()).filter(Boolean).join("\n\n");
+  }
+
+  static teilText(e) {
+    const teile = [e.titel, e.text].map((x) => String(x || "").trim()).filter(Boolean);
+    if (e.quelle) teile.push(`– aus ${e.quelle} (Home Assistant)`);
+    return teile.join("\n\n");
+  }
+
+  static kuerzen(t, n) {
+    const x = String(t || "").trim();
+    return x.length <= n ? x : `${x.slice(0, n - 1).trimEnd()}…`;
+  }
+
+  // Zwischenablage – ohne HTTPS (lokale Adresse, VPN) gibt es navigator.clipboard nicht, dann über ein Textfeld
+  static async kopieren(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (x) {
+      /* weiter mit dem alten Weg */
+    }
+    const feld = document.createElement("textarea");
+    feld.value = text;
+    feld.setAttribute("readonly", "");
+    feld.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    document.body.appendChild(feld);
+    feld.select();
+    try {
+      feld.setSelectionRange(0, text.length);
+    } catch (x) {
+      /* nicht überall nötig */
+    }
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (x) {
+      ok = false;
+    }
+    feld.remove();
+    return ok;
+  }
+
+  // Android-App von Home Assistant (WebView mit der Schnittstelle „externalApp“)
+  static androidApp() {
+    const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+    return !!window.externalApp || (/Android/i.test(ua) && /Home ?Assistant\//i.test(ua));
+  }
+
+  // Die WebView der Android-App kennt navigator.share nicht – dort öffnet ein intent:-Link die Auswahl „Teilen mit …“
+  static async teilen(karte, el, e) {
+    const titel = e.betreff || e.titel || "";
+    const text = PebsWeitergeben.teilText(e);
+    if (PebsWeitergeben.androidApp()) {
+      const k = encodeURIComponent;
+      window.location.href = `intent:#Intent;action=android.intent.action.SEND;type=text/plain;S.android.intent.extra.SUBJECT=${k(titel)};S.android.intent.extra.TEXT=${k(text)};end`;
+      return;
+    }
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: titel, text });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return; // Auswahl geschlossen
+      }
+    }
+    const ok = await PebsWeitergeben.kopieren(text);
+    PebsWeitergeben.meldung(karte, el, ok ? "Kopiert – in der App einfügen" : "Teilen geht hier nicht", ok);
+  }
+
+  static aufgabenDa(karte) {
+    const h = karte && karte._hass;
+    return !!((h && h.services && h.services.familienaufgaben)
+      || (typeof customElements !== "undefined" && customElements.get(PebsWeitergeben.FA_KARTE)));
+  }
+
+  // Sprunglink zur Aufgabe auf der Seite mit der Karte von peBs Familienaufgaben (Option „Link“ der Integration)
+  static faLink(hass, id) {
+    const st = (hass && hass.states) || {};
+    let s = st["sensor.familienaufgaben"];
+    if (!s) {
+      const n = Object.keys(st).find((x) => x.startsWith("sensor.familienaufgaben") && "in_planung" in ((st[x] && st[x].attributes) || {}));
+      s = n ? st[n] : null;
+    }
+    const basis = (s && s.attributes && s.attributes.link) || "/familienaufgaben";
+    return `${basis}${basis.includes("?") ? "&" : "?"}aufgabe=${encodeURIComponent(id)}`;
+  }
+
+  // Formular von peBs Familienaufgaben vorausgefüllt über dieser Seite (ab Familienaufgaben 1.10.0); ältere Fassungen
+  // legen nach Rückfrage direkt an. Abbrechen, Schließen oder die Zurück-Taste legen nichts an.
+  static async alsAufgabe(karte, el, e, k) {
+    const hass = karte._hass;
+    const vorlage = {
+      titel: PebsWeitergeben.kuerzen(String(e.aufgabe || e.titel || e.text || "").replace(/\s+/g, " "), 120),
+      notiz: PebsWeitergeben.kuerzen(e.notiz || PebsWeitergeben.teilText(e), 5000),
+      tags: Array.isArray(e.tags) ? e.tags : e.tags ? [e.tags] : [],
+      quelle: e.quelle || "",
+    };
+    const K = typeof customElements !== "undefined" ? customElements.get(PebsWeitergeben.FA_KARTE) : null;
+    let r = null;
+    el.disabled = true;
+    try {
+      if (K && typeof K.neueAufgabe === "function") {
+        r = await K.neueAufgabe(hass, vorlage); // null = abgebrochen
+      } else if (hass && hass.services && hass.services.familienaufgaben && hass.services.familienaufgaben.speichern) {
+        // eslint-disable-next-line no-alert
+        if (!confirm(`Aufgabe „${vorlage.titel}“ in peBs Familienaufgaben anlegen?`)) return;
+        const w = await hass.callWS({ type: "call_service", domain: "familienaufgaben", service: "speichern", service_data: { aufgabe: { titel: vorlage.titel, notiz: vorlage.notiz, tags: vorlage.tags } }, return_response: true });
+        const a = (w && w.response) || {};
+        if (!a.ok || !a.aufgabe) throw new Error(a.fehler || "Speichern ging nicht.");
+        r = { id: a.aufgabe.id, titel: a.aufgabe.titel };
+        PebsWeitergeben.meldung(karte, el, "Aufgabe angelegt", true);
+      } else {
+        PebsWeitergeben.meldung(karte, el, "peBs Familienaufgaben fehlt", false);
+      }
+    } catch (err) {
+      PebsWeitergeben.meldung(karte, el, `Ging nicht: ${(err && err.message) || err}`, false);
+    } finally {
+      el.disabled = false;
+    }
+    if (r && r.id) {
+      PebsWeitergeben.merken(k, { id: r.id, titel: r.titel || vorlage.titel, link: r.link || PebsWeitergeben.faLink(hass, r.id) });
+      PebsWeitergeben.aktualisieren(karte, k);
+    }
+  }
+
+  // Angelegte Aufgaben je Eintrag – nur auf diesem Gerät (Browser bzw. App)
+  static gemerkt() {
+    if (!PebsWeitergeben.liste) {
+      let d = {};
+      try {
+        d = JSON.parse(window.localStorage.getItem(PebsWeitergeben.SPEICHER) || "{}") || {};
+      } catch (x) {
+        d = {};
+      }
+      PebsWeitergeben.liste = d && typeof d === "object" ? d : {};
+    }
+    return PebsWeitergeben.liste;
+  }
+
+  static merken(k, a) {
+    PebsWeitergeben.liste = null; // andere Karten haben vielleicht inzwischen etwas gemerkt
+    const d = PebsWeitergeben.gemerkt();
+    d[k] = { ...a, zeit: Date.now() };
+    const alle = Object.entries(d);
+    if (alle.length > 300) alle.sort((x, y) => (x[1].zeit || 0) - (y[1].zeit || 0)).slice(0, alle.length - 300).forEach(([n]) => delete d[n]);
+    try {
+      window.localStorage.setItem(PebsWeitergeben.SPEICHER, JSON.stringify(d));
+    } catch (x) {
+      /* ohne Speicher nur bis zum Neuladen */
+    }
+  }
+
+  // Unter den Knöpfen: angelegte Aufgabe, Hinweis nach dem Senden, Frage-Feld, Fragen mit Antworten
+  static untenHtml(karte, k, e) {
+    const esc = PebsWeitergeben.esc;
+    let html = "";
+    const a = PebsWeitergeben.gemerkt()[k];
+    if (a && a.link) html += `<span class="pebs-wg-angelegt"><ha-icon icon="mdi:clipboard-check-outline"></ha-icon><span>Als Aufgabe angelegt: <a href="${esc(a.link)}" data-pebs-wg="oeffnen" title="In peBs Familienaufgaben öffnen">${esc(a.titel || "öffnen")}</a></span></span>`;
+    if (!e || e.fragen === false) return html;
+    const h = PebsWeitergeben.hinweise.get(k);
+    if (h && Date.now() - h.zeit < 120000) html += `<div class="pebs-wg-klein">${esc(h.text)}</div>`;
+    const f = karte.__pebsWgFrage;
+    if (f && f.k === k) html += PebsWeitergeben.formularHtml(f, k, e);
+    return html + PebsWeitergeben.fragenHtml(karte, k, e);
+  }
+
+  // Nach einer Änderung nur die Teile unter den Knöpfen neu zeichnen (die Karte selbst bleibt, wie sie ist)
+  static aktualisieren(karte, k) {
+    const w = karte.shadowRoot;
+    if (!w || typeof w.querySelectorAll !== "function") return;
+    const e = karte.__pebsWg && karte.__pebsWg.get(k);
+    w.querySelectorAll(`[data-pebs-wg-unten="${k}"]`).forEach((u) => {
+      u.innerHTML = PebsWeitergeben.untenHtml(karte, k, e);
+    });
+  }
+
+  // ---- Claude fragen (über den peBs Assistenten)
+
+  static fragenDa(karte, e) {
+    if (!e || e.fragen === false || !e.quelle) return false;
+    const h = karte && karte._hass;
+    if (!(h && h.services && h.services.pebs_assistent && h.services.pebs_assistent.frage)) return false;
+    const c = PebsWeitergeben.fragenCache.get(e.quelle);
+    return !(c && c.darf === false);
+  }
+
+  static fragenLaden(karte, herkunft, jetzt = false) {
+    const hass = karte && karte._hass;
+    if (!hass || typeof hass.callWS !== "function") return Promise.resolve();
+    let c = PebsWeitergeben.fragenCache.get(herkunft);
+    if (!c) {
+      c = { zeit: 0, liste: [], darf: true, laedt: null, karten: new Set() };
+      PebsWeitergeben.fragenCache.set(herkunft, c);
+    }
+    c.karten.add(karte);
+    if (c.laedt) return c.laedt;
+    if (!jetzt && Date.now() - c.zeit < 120000) return Promise.resolve();
+    c.laedt = hass.callWS({ type: "pebs_assistent/fragen", herkunft }).then((r) => {
+      c.liste = (r && r.fragen) || [];
+      c.sofort = !!(r && r.sofort);
+      c.naechster = (r && r.naechster_lauf) || "";
+      c.darf = true;
+    }).catch((err) => {
+      if (err && (err.code === "unauthorized" || /unauthori/i.test(String(err.message || err.code || "")))) c.darf = false;
+    }).finally(() => {
+      c.zeit = Date.now();
+      c.laedt = null;
+      [...c.karten].forEach((kt) => {
+        if (kt.isConnected === false) {
+          c.karten.delete(kt);
+          return;
+        }
+        (kt.__pebsWg ? [...kt.__pebsWg.entries()] : []).forEach(([k, e]) => {
+          if (e.quelle === herkunft) PebsWeitergeben.aktualisieren(kt, k);
+        });
+      });
+      // Offene Fragen: in einer Minute wieder nachsehen
+      clearTimeout(c.uhr);
+      if (c.karten.size && c.liste.some((f) => (f.auftraege || []).some((x) => PebsWeitergeben.OFFEN.includes(x.status)))) {
+        c.uhr = setTimeout(() => {
+          const kt = [...c.karten].find((x) => x.isConnected !== false);
+          if (kt) PebsWeitergeben.fragenLaden(kt, herkunft, true);
+        }, 60000);
+      }
+    });
+    return c.laedt;
+  }
+
+  static fragenFormular(karte, k) {
+    const alt = karte.__pebsWgFrage;
+    karte.__pebsWgFrage = alt && alt.k === k ? null : { k, text: "", wann: "sofort" };
+    if (alt && alt.k !== k) PebsWeitergeben.aktualisieren(karte, alt.k);
+    PebsWeitergeben.aktualisieren(karte, k);
+    if (karte.__pebsWgFrage) {
+      const feld = karte.shadowRoot && karte.shadowRoot.querySelector(`[data-pebs-wg-unten="${k}"] textarea`);
+      if (feld) feld.focus();
+    }
+  }
+
+  static formularHtml(f, k, e) {
+    const esc = PebsWeitergeben.esc;
+    const c = PebsWeitergeben.fragenCache.get(e.quelle) || {};
+    const optionen = [["sofort", c.sofort === false ? "Sofort (ohne Token: beim nächsten Lauf)" : "Sofort"], ["stunden:1", "In 1 Stunde"],
+      ["stunden:3", "In 3 Stunden"], ["morgen", "Morgen früh"], ["lauf", "Mit dem nächsten Lauf"]];
+    return `<div class="pebs-wg-form"><textarea data-pebs-wg-feld="text" rows="2" placeholder="Frage an Claude zu diesem Eintrag – z. B. „Was ist das?“ oder „Was soll ich tun?“">${esc(f.text || "")}</textarea>`
+      + `<div class="pebs-wg-zeile"><select data-pebs-wg-feld="wann">${optionen.map(([w, t]) => `<option value="${w}"${w === f.wann ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`
+      + `<button type="button" class="pebs-wg-knopf" data-pebs-wg="senden" data-pebs-wg-k="${k}"><ha-icon icon="mdi:send"></ha-icon><span>Senden</span></button>`
+      + `<button type="button" class="pebs-wg-knopf pebs-wg-leise" data-pebs-wg="fragen-zu" data-pebs-wg-k="${k}"><span>Abbrechen</span></button></div>`
+      + `<div class="pebs-wg-klein">Claude bekommt dazu den Text dieses Eintrags (wie bei „Kopieren“) und kann in peBs Kontoauszüge und Paperless nachsehen – nur lesend. Beantwortet wird über die Claude-Aufgabe des peBs Assistenten.</div></div>`;
+  }
+
+  static async fragenSenden(karte, el, e, k) {
+    const f = karte.__pebsWgFrage || {};
+    const feld = karte.shadowRoot && karte.shadowRoot.querySelector(`[data-pebs-wg-unten="${k}"] textarea`);
+    const text = String((feld && feld.value) || f.text || "").trim();
+    if (!text) {
+      PebsWeitergeben.meldung(karte, el, "Bitte eine Frage eingeben", false);
+      return;
+    }
+    const [wann, stunden] = String(f.wann || "sofort").split(":");
+    if (e.dom) e.text = PebsWeitergeben.bereichText(el, e);
+    el.disabled = true;
+    try {
+      const r = await karte._hass.callWS({
+        type: "call_service", domain: "pebs_assistent", service: "frage", return_response: true,
+        service_data: {
+          herkunft: e.quelle, schluessel: k, titel: PebsWeitergeben.kuerzen(e.titel || "", 160),
+          kontext: PebsWeitergeben.kuerzen([e.titel, e.text].filter(Boolean).join("\n\n"), 4000), text, wann,
+          ...(stunden ? { stunden: Number(stunden) } : {}), pfad: `${window.location.pathname}${window.location.search}`.slice(0, 300),
+        },
+      });
+      const a = (r && r.response) || {};
+      if (!a.ok) throw new Error(a.fehler || "Senden ging nicht.");
+      karte.__pebsWgFrage = null;
+      PebsWeitergeben.hinweise.set(k, { text: a.hinweis || "Gesendet.", zeit: Date.now() });
+      PebsWeitergeben.aktualisieren(karte, k);
+      await PebsWeitergeben.fragenLaden(karte, e.quelle, true);
+    } catch (err) {
+      PebsWeitergeben.meldung(karte, el, `Ging nicht: ${(err && err.message) || err}`, false);
+    } finally {
+      el.disabled = false;
+    }
+  }
+
+  static zeitText(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const heute = new Date();
+    const uhr = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    if (d.toDateString() === heute.toDateString()) return `heute ${uhr}`;
+    const morgen = new Date(heute.getTime() + 86400000);
+    if (d.toDateString() === morgen.toDateString()) return `morgen ${uhr}`;
+    return `${d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })} ${uhr}`;
+  }
+
+  static fragenHtml(karte, k, e) {
+    const c = PebsWeitergeben.fragenCache.get(e.quelle);
+    const f = c && (c.liste || []).find((x) => x.schluessel === k);
+    if (!f || !(f.auftraege || []).length) return "";
+    const esc = PebsWeitergeben.esc;
+    const zt = PebsWeitergeben.zeitText;
+    const lauf = `beim nächsten Lauf${c.naechster ? ` (${zt(c.naechster)})` : ""}`;
+    return f.auftraege.slice(-5).map((x) => {
+      const stand = {
+        geplant: `geplant für ${zt(x.faellig)}`,
+        faellig: x.wann === "lauf" || !c.sofort ? `kommt ${lauf} dran` : "Claude wird gestartet …",
+        laeuft: `Claude arbeitet daran${x.gestartet ? ` (seit ${zt(x.gestartet)})` : ""}`,
+        beantwortet: `beantwortet ${zt(x.beantwortet)}`,
+        abgebrochen: "abgebrochen",
+        fehler: x.fehler || "nicht beantwortet",
+      }[x.status] || x.status;
+      const neu = x.status === "beantwortet" && (!x.gelesen || PebsWeitergeben.neuGezeigt.has(x.id));
+      if (x.status === "beantwortet" && !x.gelesen && !PebsWeitergeben.neuGezeigt.has(x.id)) {
+        PebsWeitergeben.neuGezeigt.add(x.id);
+        karte._hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "auftrag", service_data: { aktion: "gelesen", auftrag: x.id } }).catch(() => {});
+      }
+      const offen = PebsWeitergeben.OFFEN.includes(x.status);
+      let html = `<div class="pebs-wg-auftrag${neu ? " pebs-wg-neu" : ""}"><div class="pebs-wg-q"><ha-icon icon="mdi:account-question-outline"></ha-icon><div><div class="pebs-wg-text">${esc(x.text)}</div><div class="pebs-wg-klein">${esc(stand)}${neu ? " · <b>neu</b>" : ""}</div></div></div>`;
+      if (x.antwort) {
+        const quellen = (x.quellen || []).map((q) => q.titel || (q.paperless_id ? `Paperless #${q.paperless_id}` : "")).filter(Boolean);
+        const wg = PebsWeitergeben.knoepfe(karte, {
+          id: `antwort:${x.id}`, titel: `Antwort von Claude: ${e.titel || ""}`, fragen: false, quelle: e.quelle, tags: e.tags,
+          aufgabe: `${e.titel || ""}: ${String(x.text || "").split("\n")[0]}`, kopieren: x.antwort,
+          text: [`Frage (${zt(x.erstellt)}):\n${x.text}`, `Antwort von Claude (${zt(x.beantwortet)}):\n${x.antwort}`, quellen.length ? `Quellen:\n${quellen.map((q) => `• ${q}`).join("\n")}` : "", `Zum Eintrag:\n${e.text || ""}`].filter(Boolean).join("\n\n"),
+        }, { kompakt: true });
+        html += `<div class="pebs-wg-a"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="pebs-wg-text">${esc(x.antwort)}</div>${quellen.length ? `<div class="pebs-wg-klein">Quellen: ${esc(quellen.join(" · "))}</div>` : ""}${wg}</div></div>`;
+      }
+      html += `<div class="pebs-wg-zeile"><button type="button" class="pebs-wg-knopf pebs-wg-leise" data-pebs-wg="frage-weg" data-pebs-wg-k="${k}" data-pebs-wg-q="${esc(x.id)}" data-pebs-wg-aktion="${offen ? "abbrechen" : "entfernen"}"><span>${offen ? "Abbrechen" : "Entfernen"}</span></button></div>`;
+      return `${html}</div>`;
+    }).join("");
+  }
+
+  static async frageWeg(karte, el) {
+    const k = el.dataset.pebsWgK;
+    const e = karte.__pebsWg && karte.__pebsWg.get(k);
+    el.disabled = true;
+    try {
+      await karte._hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "auftrag", return_response: true, service_data: { aktion: el.dataset.pebsWgAktion, auftrag: el.dataset.pebsWgQ } });
+    } catch (err) {
+      PebsWeitergeben.meldung(karte, el, `Ging nicht: ${(err && err.message) || err}`, false);
+    }
+    if (e) await PebsWeitergeben.fragenLaden(karte, e.quelle, true);
+  }
+
+  // Kurze Rückmeldung am Knopf (ist er inzwischen neu gezeichnet, am neuen)
+  static meldung(karte, el, text, ok = true) {
+    const w = karte.shadowRoot;
+    if (el && !el.isConnected && w && typeof w.querySelector === "function") {
+      el = w.querySelector(`[data-pebs-wg="${el.dataset.pebsWg}"][data-pebs-wg-k="${el.dataset.pebsWgK}"]`) || el;
+    }
+    if (!el || !el.isConnected) return;
+    if (el.__pebsWgVorher === undefined) el.__pebsWgVorher = el.innerHTML;
+    el.innerHTML = `<ha-icon icon="${ok ? "mdi:check" : "mdi:alert-circle-outline"}"></ha-icon><span>${PebsWeitergeben.esc(text)}</span>`;
+    el.classList.toggle("pebs-wg-ok", !!ok);
+    el.classList.toggle("pebs-wg-fehler", !ok);
+    clearTimeout(el.__pebsWgUhr);
+    el.__pebsWgUhr = setTimeout(() => {
+      el.innerHTML = el.__pebsWgVorher;
+      el.__pebsWgVorher = undefined;
+      el.classList.remove("pebs-wg-ok", "pebs-wg-fehler");
+    }, 2500);
+  }
+
+  static navigieren(pfad) {
+    if (!pfad) return;
+    if (/^https?:/i.test(pfad)) {
+      window.open(pfad, "_blank", "noopener");
+      return;
+    }
+    window.history.pushState(null, "", pfad);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  static esc(s) {
+    return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+}
+PebsWeitergeben.FA_KARTE = "familienaufgaben-karte";
+PebsWeitergeben.SPEICHER = "pebs-weitergeben-aufgaben";
+PebsWeitergeben.OFFEN = ["geplant", "faellig", "laeuft"];
+PebsWeitergeben.liste = null;
+PebsWeitergeben.fragenCache = new Map(); // Herkunft → { zeit, liste, darf, sofort, naechster, laedt, karten, uhr }
+PebsWeitergeben.hinweise = new Map(); // Schlüssel → Hinweis nach dem Senden
+PebsWeitergeben.neuGezeigt = new Set(); // Antworten, die beim Zeigen neu waren (bleiben bis zum Neuladen markiert)
+PebsWeitergeben.STIL = `.pebs-wg { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 2px; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf { all:unset; box-sizing:border-box; display:inline-flex; align-items:center; gap:5px; min-height:30px;
+    padding:4px 12px; margin:0; border-radius:16px; border:1px solid var(--divider-color, #ddd); font:inherit; font-size:.85rem; line-height:1.2;
+    white-space:nowrap; color:var(--primary-color, #03a9f4); background:transparent; cursor:pointer; -webkit-user-select:none; user-select:none; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf ha-icon { --mdc-icon-size:18px; width:18px; height:18px; display:inline-flex; flex:none; margin:0; color:inherit; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf:hover { background:rgba(var(--rgb-primary-color, 3, 169, 244), .08); }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf:focus-visible { outline:2px solid var(--primary-color, #03a9f4); outline-offset:1px; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf[disabled] { opacity:.55; cursor:progress; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf.pebs-wg-ok { color:var(--success-color, #43a047); border-color:currentColor; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf.pebs-wg-fehler { color:var(--error-color, #db4437); border-color:currentColor; white-space:normal; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf.pebs-wg-leise { color:var(--secondary-text-color, #727272); }
+  .pebs-wg.pebs-wg-kompakt { margin:6px 0 0; gap:4px; }
+  .pebs-wg.pebs-wg-kompakt .pebs-wg-knopf.pebs-wg-knopf { min-height:26px; padding:2px 9px; font-size:.78rem; }
+  .pebs-wg.pebs-wg-kompakt .pebs-wg-knopf.pebs-wg-knopf ha-icon { --mdc-icon-size:16px; width:16px; height:16px; }
+  .pebs-wg .pebs-wg-unten { flex-basis:100%; min-width:0; display:flex; flex-direction:column; gap:6px; }
+  .pebs-wg .pebs-wg-unten:empty { display:none; }
+  .pebs-wg .pebs-wg-angelegt { display:flex; align-items:center; gap:6px; font-size:.82rem; color:var(--secondary-text-color, #727272); }
+  .pebs-wg .pebs-wg-angelegt ha-icon { --mdc-icon-size:16px; width:16px; height:16px; display:inline-flex; flex:none; margin:0; color:var(--success-color, #43a047); }
+  .pebs-wg .pebs-wg-angelegt a { color:var(--primary-color, #03a9f4); cursor:pointer; text-decoration:none; }
+  .pebs-wg .pebs-wg-klein { font-size:.78rem; line-height:1.35; color:var(--secondary-text-color, #727272); }
+  .pebs-wg .pebs-wg-form { display:flex; flex-direction:column; gap:6px; padding:8px; border:1px solid var(--divider-color, #ddd); border-radius:10px; }
+  .pebs-wg .pebs-wg-form textarea { box-sizing:border-box; width:100%; min-height:54px; resize:vertical; margin:0; font:inherit; font-size:.9rem;
+    padding:6px 8px; border-radius:8px; border:1px solid var(--divider-color, #ddd); background:var(--card-background-color, #fff); color:var(--primary-text-color, #212121); }
+  .pebs-wg .pebs-wg-form select { box-sizing:border-box; max-width:100%; margin:0; font:inherit; font-size:.85rem; padding:4px 6px; border-radius:8px;
+    border:1px solid var(--divider-color, #ddd); background:var(--card-background-color, #fff); color:var(--primary-text-color, #212121); }
+  .pebs-wg .pebs-wg-zeile { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .pebs-wg .pebs-wg-auftrag { border:1px solid var(--divider-color, #ddd); border-radius:10px; padding:6px 10px; font-size:.88rem; line-height:1.4; }
+  .pebs-wg .pebs-wg-auftrag.pebs-wg-neu { border-color:var(--success-color, #43a047); }
+  .pebs-wg .pebs-wg-q, .pebs-wg .pebs-wg-a { display:flex; align-items:flex-start; gap:8px; }
+  .pebs-wg .pebs-wg-q > div, .pebs-wg .pebs-wg-a > div { min-width:0; flex:1; }
+  .pebs-wg .pebs-wg-a { margin-top:6px; padding-top:6px; border-top:1px dashed var(--divider-color, #ddd); }
+  .pebs-wg .pebs-wg-q > ha-icon, .pebs-wg .pebs-wg-a > ha-icon { --mdc-icon-size:18px; width:18px; height:18px; display:inline-flex; flex:none; margin:1px 0 0; color:var(--secondary-text-color, #727272); }
+  .pebs-wg .pebs-wg-a > ha-icon { color:var(--primary-color, #03a9f4); }
+  .pebs-wg .pebs-wg-text { white-space:pre-line; overflow-wrap:anywhere; }
+  .pebs-wg .pebs-wg-auftrag .pebs-wg-zeile { margin-top:4px; }
+  @media print { .pebs-wg { display:none !important; } }`;
+// ------------------------------------------------------------------ Ende „Weitergeben“
+
 class PebsLeasingCockpit extends HTMLElement {
   static getStubConfig(hass) {
     const id = Object.keys(hass.states).find((e) => hass.states[e].attributes?.daten?.typ === TYP);
@@ -618,6 +1244,12 @@ class PebsLeasingCockpit extends HTMLElement {
     );
   }
 
+  // Weitergeben (Kopieren, Teilen, Als Aufgabe, Claude fragen) – Text aus der Anzeige des Bereichs
+  _wg(d, id, titel, bereich, kompakt = false) {
+    const auto = d.fahrzeug || "Leasing";
+    return PebsWeitergeben.knoepfe(this, { id: `${auto}:${id}`, titel: `Leasing ${auto}: ${titel}`, dom: bereich, quelle: HERKUNFT, tags: ["Auto"] }, { kompakt });
+  }
+
   // ---------------------------------------------------------------------------------------------- Erklärungen
 
   /* Zugeklappte Erklärung; ob offen oder zu, bleibt beim Neuzeichnen erhalten. Leere Punkte (false, "") fallen weg. */
@@ -646,6 +1278,7 @@ class PebsLeasingCockpit extends HTMLElement {
       d.freikm ? `Freikilometer (${esc(km(d.freikm))}) zählen als ${d.freikm_art === "freigrenze" ? "Freigrenze: Wird sie überschritten, zählt jeder Mehrkilometer" : "Freibetrag: Berechnet werden nur die Kilometer über der Toleranz"}.` : "",
       "Vertragsänderungen und Angebote trägst du unter Einstellungen → Geräte &amp; Dienste → peBs Leasingrechner → Konfigurieren ein – nur, was sich ändert. Ein Angebot wird nur gegengerechnet, bis du es annimmst.",
       "<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach. In Diagrammen zeigt ein Tipp auf einen Balken, Punkt oder ein Stück die Werte in einem Zettel: Er bleibt stehen, bis du daneben tippst, lässt sich markieren und hat „Kopieren“ für alles.",
+      `<b>Weitergeben und fragen:</b> Unter der Einschätzung, den Prognosen, den Kosten, dem Abgleich mit dem Konto, jedem Angebot und jedem Vertragsstand stehen ${"<b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b>"}. Kopiert und geteilt wird, was dort zu sehen ist; Teilen schickt es an eine App (in der Android-App von Home Assistant „Teilen mit …“, dort „Nur einmal“ wählen), Als Aufgabe öffnet das Formular von peBs Familienaufgaben vorausgefüllt (Tag #Auto), Claude fragen schickt die Frage samt Text an den peBs Assistenten – die Antwort steht darunter.`,
       d.konto?.verfuegbar ? `Mit peBs Kontoauszüge werden die Abbuchungen${d.leasinggeber ? ` von ${esc(d.leasinggeber)}` : ""} stündlich mit den Raten laut Vertrag verglichen (Tab Kosten); gespeichert wird davon nichts.` : "",
     ]);
   }
@@ -658,6 +1291,7 @@ class PebsLeasingCockpit extends HTMLElement {
         "„Im Plan“, „Über Plan“ oder „Unter Plan“ vergleicht den Tachostand mit dem bis heute erlaubten Stand.",
         "Im Diagramm: Soll-Kurve, gefahrene Kilometer und Prognose. Rot gefüllt ist, was zu viel gefahren wurde, grün, was weniger.",
         `Wann die erlaubten Kilometer aufgebraucht sind, rechnet die Karte mit deinem Tempo nach der gewählten Prognose-Basis${d.basis_name ? ` (zurzeit ${esc(d.basis_name)})` : ""}.`,
+        "Unter der Einschätzung (Empfehlung und Punkte): <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b> – z. B. „Lohnt sich ein Kilometerpaket?“ an Claude.",
       ],
       kilometer: [
         "Kilometer je Monat gegen den Monatswert laut Vertrag; der laufende Monat ist markiert, geschätzte Monate (Datenlücke) sind schraffiert.",
@@ -669,21 +1303,25 @@ class PebsLeasingCockpit extends HTMLElement {
         "Je Basis stehen Tachostand, Mehr- oder Minderkilometer und die Abrechnung in Euro am Vertragsende.",
         "„Was wäre, wenn du ab jetzt … km pro Monat fährst?“ rechnet mehrere Monatswerte bis zum Vertragsende durch.",
         d.freikm ? "Freikilometer und eine Obergrenze für erstattete Minderkilometer sind in der Abrechnung schon berücksichtigt." : "",
+        "Unter der Prognose, „Prognosen im Vergleich“ und „Was wäre, wenn …“: <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b>.",
       ],
       kosten: [
         "Die Kacheln zeigen aktuelle Rate, bisher bezahlt, noch offen und die Gesamtkosten samt Prognose der Kilometer-Abrechnung – auch je Monat und je Kilometer.",
         "„Wofür das Geld geht“ teilt in bezahlte und offene Raten, Sonderzahlung und Einmaliges sowie die Kilometer-Abrechnung laut Prognose (oder eine Erstattung); dazu die Monatsraten und der Erstvertrag gegen den heutigen Vertrag.",
         "<b>Abgleich mit dem Konto</b> (mit peBs Kontoauszüge): bezahlt laut Konto gegen fällig laut Vertrag. Auffällig sind doppelte Abbuchungen (mit der Frist für die Rückgabe der Lastschrift), fehlende Raten, mehr oder weniger abgebucht und „Seit … wird eine andere Rate abgebucht“ – dann eine Vertragsänderung eintragen.",
+        "Unter „Wofür das Geld geht“, dem Abgleich mit dem Konto und dem Vergleich Erstvertrag/heute: <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b>.",
       ],
       vertrag: [
         "Stammdaten des Vertrags und ein Laufzeitbalken mit allen Vertragsabschnitten und dem ursprünglichen Ende.",
         "Vertragswerte des Erstvertrags neben den heutigen und eine Zeitachse aller Änderungen.",
         "Eingetragene Angebote werden gegengerechnet: was sich mit und ohne Angebot ändert.",
+        "Unter jedem Angebot: <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b> – z. B. als Aufgabe „Angebot bis … beantworten“.",
       ],
       historie: [
         "Der Erstvertrag und jede Änderung stehen als eigene Zeile. Geänderte Werte sind farbig, mit dem Wert davor.",
         "Je Stand siehst du die Kosten pro Monat und den Unterschied zum Stand davor. Angebote stehen gestrichelt am Ende.",
         "Darunter folgen die Details je Stand.",
+        "Unter jedem Vertragsstand: <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b>.",
       ],
     };
     return this._hilfe(`tab:${tab}`, titel, texte[tab] || texte.uebersicht);
@@ -798,8 +1436,8 @@ class PebsLeasingCockpit extends HTMLElement {
     return `${ringe}
       <div class="kacheln">${kacheln}</div>
       ${karte("Kilometer: erlaubt, gefahren und Prognose", diagrammKumuliert(d, ctx), legendeKumuliert(d))}
-      ${d.empfehlung ? `<div class="hinweis">${esc(d.empfehlung)}</div>` : ""}
-      ${punkte.length ? `<div class="punkte">${punkte.map(([f, t]) => `<div class="punkt ${f}">${t}</div>`).join("")}</div>` : ""}`;
+      ${d.empfehlung || punkte.length ? `<div class="einschaetzung">${d.empfehlung ? `<div class="hinweis">${esc(d.empfehlung)}</div>` : ""}
+      ${punkte.length ? `<div class="punkte">${punkte.map(([f, t]) => `<div class="punkt ${f}">${t}</div>`).join("")}</div>` : ""}${this._wg(d, "einschaetzung", "Einschätzung", ".einschaetzung")}</div>` : ""}`;
   }
 
   // ---------------------------------------------------------------------------------------------- Kilometer
@@ -848,6 +1486,7 @@ class PebsLeasingCockpit extends HTMLElement {
 
   _prognose(d) {
     const c = d.cockpit;
+    const wg = (id, titel) => this._wg(d, id, titel, ".karte");
     const abr = d.prognose_abrechnung || 0;
     const chips = (d.basen || [])
       .map(
@@ -898,7 +1537,7 @@ class PebsLeasingCockpit extends HTMLElement {
     }));
     return `
       <div class="chips">${chips}</div>
-      <div class="kacheln">
+      <div class="prognose-kurz"><div class="kacheln">
         ${kachel("Tacho am Ende", km(d.prognose_km_stand_ende), `am ${datum(d.ende)}`)}
         ${kachel("Differenz", vz(d.prognose_differenz), (d.prognose_differenz || 0) > 0 ? "mehr als erlaubt" : "weniger als erlaubt", farbe(d.prognose_differenz))}
         ${kachel(
@@ -908,12 +1547,12 @@ class PebsLeasingCockpit extends HTMLElement {
           farbe(abr)
         )}
         ${kachel("Bei Vertragstempo", abrechnungText(d.abrechnung_vertragstempo), "wenn du ab heute genau im Vertrag fährst", farbe(d.abrechnung_vertragstempo))}
-      </div>
+      </div>${this._wg(d, "prognose", `Prognose bis ${datum(d.ende)} (${d.basis_name || "Basis"})`, ".prognose-kurz")}</div>
       ${karte("Tachostand am Vertragsende je Prognose-Basis", balken, "")}
       ${karte(
         "Prognosen im Vergleich",
         tabelle(["Basis", "km/Jahr", "Tacho am Ende", "Differenz", "Abrechnung"], zeilen, ["", "nur-breit", "nur-breit", "", ""]),
-        ""
+        wg("prognosen", "Prognosen im Vergleich")
       )}
       ${karte(
         "Was wäre, wenn du ab jetzt … km pro Monat fährst?",
@@ -922,8 +1561,8 @@ class PebsLeasingCockpit extends HTMLElement {
           ? `<div class="klein dunkel">Mit ${km(d.freikm)} Freikilometern (${d.freikm_art === "freigrenze" ? "Freigrenze" : "Freibetrag"}); Minderkilometer höchstens ${feldWert(
               "minderkm_max",
               d.minderkm_max
-            )}.</div>`
-          : ""
+            )}.</div>${wg("szenarien", "Was wäre, wenn …")}`
+          : wg("szenarien", "Was wäre, wenn …")
       )}`;
   }
 
@@ -973,7 +1612,7 @@ class PebsLeasingCockpit extends HTMLElement {
               zeile("Kosten pro km", u.kosten_pro_km, ak.kosten_pro_km, ct),
             ]
           ),
-          v.fazit ? `<div class="hinweis">${esc(v.fazit)}</div>` : ""
+          `${v.fazit ? `<div class="hinweis">${esc(v.fazit)}</div>` : ""}${this._wg(d, "vertragsvergleich", "Erstvertrag gegen heutigen Vertrag", ".karte")}`
         )
       : "";
     return `
@@ -985,7 +1624,7 @@ class PebsLeasingCockpit extends HTMLElement {
         ${kachel("Pro Monat", eur(d.kosten_pro_monat), `${eur(c.kosten_pro_tag)} pro Tag`)}
         ${kachel("Pro km", ct(d.kosten_pro_km), `bisher ${ct(d.kosten_pro_km_bisher)}`)}
       </div>
-      ${karte("Wofür das Geld geht", stapel, "")}
+      ${karte("Wofür das Geld geht", stapel, this._wg(d, "kosten", "Wofür das Geld geht", ".karte"))}
       ${karte("Monatsraten", diagrammRaten(c, ctx), `<div class="legende"><span><i class="q blau"></i>bezahlt</span><span><i class="q hellblau"></i>noch offen</span></div>`)}
       ${karte("Raten über die Laufzeit (kumuliert)", diagrammBezahlt(c, d, ctx), "")}
       ${this._konto(d)}
@@ -1021,7 +1660,7 @@ class PebsLeasingCockpit extends HTMLElement {
       ],
     }));
     const fuss = `<div class="legende">Abbuchungen mit „${esc(k.suchwort || "")}“ aus peBs Kontoauszüge, Stand ${datum(k.stand)}${k.letzte ? ` · letzte am ${datum(k.letzte.datum)} (${eur(k.letzte.betrag)})` : ""}. Die letzten 12 Monate; ein Teilmonat oder eine Nachberechnung, die der Folgemonat ausgleicht, gilt als „ausgeglichen“.</div>`;
-    return karte("Abgleich mit dem Konto", `${kacheln}${punkte}${erstattet}${tabelle(["Monat", "Vertrag", "Abgebucht", "Ergebnis"], zeilen)}`, fuss);
+    return karte("Abgleich mit dem Konto", `${kacheln}${punkte}${erstattet}${tabelle(["Monat", "Vertrag", "Abgebucht", "Ergebnis"], zeilen)}`, fuss + this._wg(d, "konto", "Abgleich mit dem Konto", ".karte"));
   }
 
   // ---------------------------------------------------------------------------------------------- Vertrag
@@ -1085,6 +1724,7 @@ class PebsLeasingCockpit extends HTMLElement {
             z("Pro Monat", eur(a.ohne?.kosten_pro_monat), eur(a.mit?.kosten_pro_monat)),
           ])}
           <div class="klein">${esc(a.fazit)}</div>
+          ${this._wg(d, `angebot:${a.titel}|${a.datum}`, `Angebot „${a.titel}“`, ".angebot", true)}
         </div>`;
       })
       .join("");
@@ -1189,6 +1829,7 @@ class PebsLeasingCockpit extends HTMLElement {
             <span>pro Monat <b>${eur(w.kosten_pro_monat)}</b></span>
           </div>
           ${z.notiz ? `<div class="notiz">${esc(z.notiz)}</div>` : ""}
+          ${this._wg(d, `stand:${z.art}|${z.datum}|${z.titel}`, `${name} vom ${datum(z.datum)}${z.titel ? ` – ${z.titel}` : ""}`, ".eintrag", true)}
         </div>`;
       })
       .join("");
@@ -1693,6 +2334,7 @@ const STIL = `<style>
   .schmal .tab { border: 1px solid var(--divider-color); border-radius: 8px; padding: 7px 2px; }
   .schmal .tab.aktiv { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
   .inhalt { display: flex; flex-direction: column; gap: 12px; }
+  .einschaetzung, .prognose-kurz { display: flex; flex-direction: column; gap: 8px; }
   .abschnitt-titel { font-size: 1.1em; font-weight: 700; margin-top: 8px; padding-bottom: 4px; border-bottom: 2px solid var(--primary-color); }
   .abschnitt-unter { font-weight: 600; margin-top: 2px; }
   .karte { border: 1px solid var(--divider-color); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
